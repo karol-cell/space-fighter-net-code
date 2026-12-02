@@ -1,0 +1,47 @@
+# SpaceFighter_NetCode — Architecture & Coding Rules
+
+## 1. Engine & Language
+- **Engine:** Godot 4.x (4.7, Forward+, Jolt Physics).
+- **Language:** Strictly typed GDScript across all scripts.
+  - Every script defining a reusable class must declare `class_name`.
+  - All variables, constants, parameters, and function return types must use explicit static types (e.g., `var speed: float = 0.0`, `func apply_controls(cmd: ShipInput) -> void:`).
+  - Avoid untyped `Variant` dictionaries/arrays where typed arrays (`Array[T]`) or dedicated classes/structs can be used.
+
+## 2. Folder Structure
+- `Assets/` — Meshes, textures, materials, shaders, audio, and VFX assets.
+- `Core/` — Match rules, game state, shared data types/structs, and global utilities.
+- `Entities/Ship/` — `BaseShip` (the Doll) and ship-owned subsystems (weapons, thrusters, health).
+- `Entities/Controllers/` — Input and rig controllers (`PCRig`, future `VRRig`, AI controllers).
+- `Network/` — `ENetMultiplayerPeer` Listen Server / client session management, peer registry, and spawning.
+- `Scenes/` — Level/arena scenes, main entry scene, ship and projectile `.tscn` prefabs.
+- `UI/` — Lobby/connection screens (host/join IP & port), HUD, deathmatch scoreboard, and menus.
+
+## 3. Architecture: Strict Doll-Controller Pattern
+- **Strict Separation:** `BaseShip` must NEVER poll `Input` or read hardware devices directly. Controllers must NEVER directly mutate ship physics state or bypass `BaseShip` interfaces.
+- **`BaseShip` (The Doll):**
+  - Owns 3D flight physics with momentum/inertia, forward/backward thrust, boost, pitch/yaw/roll rotation, and light lateral/vertical strafe.
+  - Owns weapon systems, cooldowns, health/shield state, and multiplayer state synchronization.
+  - Exposes a clean, normalized control interface (normalized thrust/strafe vectors `[-1, 1]`, rotation rates `[-1, 1]`, `fire_primary`, `boost`) so any controller (`PCRig`, future `VRRig`, or AI) can pilot it identically.
+- **`PCRig` (The Controller):**
+  - Reads Godot `Input` actions (Xbox gamepad + Keyboard/Mouse fallbacks) and `InputEventMouseMotion` for mouse-look pitch/yaw.
+  - Converts raw input into normalized control commands and passes them to `BaseShip` (and over the network to the server when running as a client).
+  - Kept decoupled so VR support (`VRRig`) can be dropped in later with zero changes to `BaseShip`.
+
+## 4. Multiplayer: Server-Authoritative Listen Server
+- **Transport:** `ENetMultiplayerPeer` with default port `7777`, targeting virtual LAN / mesh VPN play (Radmin VPN / Hamachi) via direct IP connection.
+- **Topology:** Listen Server — the host acts as both the authoritative server (peer ID `1`) and a local player.
+- **Authority Model:**
+  - Clients capture input via `PCRig` and transmit normalized control inputs to the server.
+  - The server (`multiplayer.is_server()`) is authoritative over ship physics, collision/hit detection, weapon firing, damage, deaths, respawns, and match scores.
+  - Authoritative transforms, velocities, health, and match state are replicated to clients.
+
+## 5. Game Mode: Free-for-All Deathmatch
+- Every player competes individually against all other connected players.
+- Server tracks per-peer kills, deaths, and respawn timers, and broadcasts scoreboard/match updates to all peers.
+
+## 6. Input Map Conventions
+- All flight and combat actions are configured in `project.godot` `[input]` with a `0.15` deadzone and dual bindings (Xbox controller + Keyboard/Mouse):
+  - Pitch / Yaw: `pitch_up`, `pitch_down`, `yaw_left`, `yaw_right` (Right Stick Y/X + Arrow keys; `PCRig` also processes `InputEventMouseMotion` for Mouse X/Y).
+  - Roll: `roll_left`, `roll_right` (LB/RB + Q/E).
+  - Thrust / Strafe: `thrust_forward`, `thrust_backward` (Left Stick Y + W/S), `strafe_left`, `strafe_right` (Left Stick X + A/D), `strafe_up`, `strafe_down` (D-Pad Up/Down or Left Stick Click/B + Space/Ctrl).
+  - Combat / Boost: `fire_primary` (RT + Left Mouse Button), `boost` (LT or A + Left Shift).
