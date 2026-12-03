@@ -1,9 +1,9 @@
 class_name BaseShip
 extends CharacterBody3D
 
-## Doll entity representing a 3D space fighter with 6DOF inertia, thrust,
-## light lateral/vertical strafe, and smooth local-axis rotation.
-## Never polls Input directly; receives normalized commands from a controller.
+signal health_changed(hull: float, max_hull: float, shield: float, max_shield: float)
+signal weapon_fired(hit_point: Vector3, hit_success: bool)
+signal ship_destroyed(ship: BaseShip, attacker_peer_id: int)
 
 @export_group("Linear Flight")
 @export var max_forward_speed: float = 80.0
@@ -19,19 +19,64 @@ extends CharacterBody3D
 @export var roll_speed: float = 2.2
 @export var angular_drag: float = 6.0
 
-## Normalized control inputs written each frame by an external controller.
+@export_group("Health & Shields")
+@export var max_hull: float = 100.0
+@export var max_shield: float = 100.0
+@export var shield_regen_rate: float = 15.0
+@export var shield_regen_delay: float = 3.5
+
+@export_group("Weapon System")
+@export var fire_cooldown: float = 0.16
+@export var laser_range: float = 450.0
+@export var laser_damage: float = 18.0
+
 var throttle_input: float = 0.0
 var strafe_input: Vector2 = Vector2.ZERO
 var rotation_input: Vector3 = Vector3.ZERO
 var is_boosting: bool = false
+var fire_primary_input: bool = false
+
+var current_hull: float = 100.0
+var current_shield: float = 100.0
+var is_dead: bool = false
 
 var _angular_velocity: Vector3 = Vector3.ZERO
+var _fire_timer: float = 0.0
+var _shield_regen_timer: float = 0.0
+var _spawn_transform: Transform3D = Transform3D.IDENTITY
+
+@onready var left_muzzle: Marker3D = $VisualModel/LeftMuzzle
+@onready var right_muzzle: Marker3D = $VisualModel/RightMuzzle
+@onready var camera_3d: Camera3D = $Camera3D
+
+
+func _ready() -> void:
+	current_hull = max_hull
+	current_shield = max_shield
+	_spawn_transform = global_transform
+	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 
 func _physics_process(delta: float) -> void:
+	if is_dead:
+		return
+
+	_update_timers(delta)
 	_apply_rotation(delta)
 	_apply_thrust_and_inertia(delta)
+	_handle_weapons(delta)
 	move_and_slide()
+
+
+func _update_timers(delta: float) -> void:
+	if _fire_timer > 0.0:
+		_fire_timer -= delta
+
+	if _shield_regen_timer > 0.0:
+		_shield_regen_timer -= delta
+	elif current_shield < max_shield:
+		current_shield = minf(max_shield, current_shield + shield_regen_rate * delta)
+		health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 
 func _apply_rotation(delta: float) -> void:
@@ -70,7 +115,6 @@ func _apply_thrust_and_inertia(delta: float) -> void:
 	var current_max_forward: float = max_forward_speed * (boost_multiplier if is_boosting else 1.0)
 	var current_forward_accel: float = forward_acceleration * (boost_multiplier if is_boosting else 1.0)
 
-	# Decompose current world velocity onto ship axes to preserve inertia while allowing full thrust.
 	var forward_speed: float = velocity.dot(forward_dir)
 	var right_speed: float = velocity.dot(right_dir)
 	var up_speed: float = velocity.dot(up_dir)
@@ -98,3 +142,102 @@ func _apply_thrust_and_inertia(delta: float) -> void:
 		up_speed *= drag_factor
 
 	velocity = forward_dir * forward_speed + right_dir * right_speed + up_dir * up_speed
+
+
+func _handle_weapons(_delta: float) -> void:
+	if not fire_primary_input or _fire_timer > 0.0:
+		return
+
+	_fire_timer = fire_cooldown
+
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var cam_transform: Transform3D = camera_3d.global_transform
+	var ray_origin: Vector3 = cam_transform.origin
+	var ray_dir: Vector3 = -cam_transform.basis.z
+	var ray_end: Vector3 = ray_origin + ray_dir * laser_range
+
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.exclude = [self]
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+
+	var result: Dictionary = space_state.intersect_ray(query)
+	var hit_point: Vector3 = ray_end
+	var hit_success: bool = false
+
+	if not result.is_empty():
+		hit_point = result.position as Vector3
+		hit_success = true
+		var collider: Object = result.collider
+		if collider and collider.has_method("apply_damage"):
+			collider.apply_damage(laser_damage, 0)
+
+	_spawn_tracer(left_muzzle.global_transform.origin if left_muzzle else global_transform.origin, hit_point)
+	_spawn_tracer(right_muzzle.global_transform.origin if right_muzzle else global_transform.origin, hit_point)
+
+	weapon_fired.emit(hit_point, hit_success)
+
+
+func _spawn_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
+	var mesh_inst: MeshInstance3D = MeshInstance3D.new()
+	var cylinder: CylinderMesh = CylinderMesh.new()
+	cylinder.top_radius = 0.035
+	cylinder.bottom_radius = 0.035
+	cylinder.height = start_pos.distance_to(end_pos)
+
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(0.2, 0.9, 1.0, 1.0)
+	mat.emission_enabled = true
+	mat.emission = Color(0.1, 0.8, 1.0, 1.0)
+	mat.emission_energy_multiplier = 5.0
+	mesh_inst.material_override = mat
+	mesh_inst.mesh = cylinder
+
+	get_tree().root.add_child(mesh_inst)
+
+	var mid_pos: Vector3 = (start_pos + end_pos) * 0.5
+	mesh_inst.global_transform.origin = mid_pos
+	if not start_pos.is_equal_approx(end_pos):
+		mesh_inst.look_at(end_pos, Vector3.UP)
+		mesh_inst.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+
+	var tween: Tween = create_tween()
+	tween.tween_property(mesh_inst, "scale", Vector3(0.01, 1.0, 0.01), 0.08)
+	tween.parallel().tween_callback(func() -> void: mesh_inst.queue_free()).set_delay(0.08)
+
+
+func apply_damage(amount: float, attacker_peer_id: int = 0) -> void:
+	if is_dead:
+		return
+
+	_shield_regen_timer = shield_regen_delay
+	var remaining_damage: float = amount
+
+	if current_shield > 0.0:
+		if current_shield >= remaining_damage:
+			current_shield -= remaining_damage
+			remaining_damage = 0.0
+		else:
+			remaining_damage -= current_shield
+			current_shield = 0.0
+
+	if remaining_damage > 0.0:
+		current_hull = maxf(0.0, current_hull - remaining_damage)
+
+	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
+
+	if current_hull <= 0.0 and not is_dead:
+		is_dead = true
+		velocity = Vector3.ZERO
+		ship_destroyed.emit(self, attacker_peer_id)
+		_respawn.call_deferred()
+
+
+func _respawn() -> void:
+	await get_tree().create_timer(3.0).timeout
+	current_hull = max_hull
+	current_shield = max_shield
+	is_dead = false
+	global_transform = _spawn_transform
+	velocity = Vector3.ZERO
+	health_changed.emit(current_hull, max_hull, current_shield, max_shield)

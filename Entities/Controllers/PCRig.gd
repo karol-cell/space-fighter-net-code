@@ -60,3 +60,5 @@ func _physics_process(delta: float) -> void:
 		action_roll
 	)
 	target_ship.is_boosting = Input.is_action_pressed("boost")
+	target_ship.fire_primary_input = Input.is_action_pressed("fire_primary")
+

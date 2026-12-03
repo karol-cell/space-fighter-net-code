@@ -1,0 +1,195 @@
+[gd_scene format=3 uid="uid://flight_hud_scene"]
+
+[ext_resource type="Script" path="res://UI/FlightHUD.gd" id="1_flighthud"]
+
+[sub_resource type="PlaceholderTexture2D" id="PlaceholderTexture2D_bar"]
+size = Vector2(220, 16)
+
+[node name="FlightHUD" type="CanvasLayer"]
+script = ExtResource("1_flighthud")
+
+[node name="CrosshairCenter" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Crosshair" type="Control" parent="CrosshairCenter"]
+layout_mode = 3
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="LineH" type="ColorRect" parent="CrosshairCenter/Crosshair"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -12.0
+offset_top = -1.0
+offset_right = 12.0
+offset_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.2, 0.85, 1, 0.65)
+
+[node name="LineV" type="ColorRect" parent="CrosshairCenter/Crosshair"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -1.0
+offset_top = -12.0
+offset_right = 1.0
+offset_bottom = 12.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.2, 0.85, 1, 0.65)
+
+[node name="Dot" type="ColorRect" parent="CrosshairCenter/Crosshair"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -2.0
+offset_top = -2.0
+offset_right = 2.0
+offset_bottom = 2.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(1, 1, 1, 0.9)
+
+[node name="Hitmarker" type="Control" parent="CrosshairCenter"]
+modulate = Color(1, 0.3, 0.2, 0)
+layout_mode = 3
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="TopLeft" type="ColorRect" parent="CrosshairCenter/Hitmarker"]
+layout_mode = 0
+offset_left = -12.0
+offset_top = -12.0
+offset_right = -4.0
+offset_bottom = -10.0
+color = Color(1, 0.3, 0.2, 1)
+
+[node name="TopLeft2" type="ColorRect" parent="CrosshairCenter/Hitmarker"]
+layout_mode = 0
+offset_left = -12.0
+offset_top = -12.0
+offset_right = -10.0
+offset_bottom = -4.0
+color = Color(1, 0.3, 0.2, 1)
+
+[node name="BottomRight" type="ColorRect" parent="CrosshairCenter/Hitmarker"]
+layout_mode = 0
+offset_left = 4.0
+offset_top = 10.0
+offset_right = 12.0
+offset_bottom = 12.0
+color = Color(1, 0.3, 0.2, 1)
+
+[node name="BottomRight2" type="ColorRect" parent="CrosshairCenter/Hitmarker"]
+layout_mode = 0
+offset_left = 10.0
+offset_top = 4.0
+offset_right = 12.0
+offset_bottom = 12.0
+color = Color(1, 0.3, 0.2, 1)
+
+[node name="MarginContainer" type="MarginContainer" parent="."]
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 24.0
+offset_top = -120.0
+offset_right = 320.0
+offset_bottom = -24.0
+grow_vertical = 0
+
+[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Bars" type="VBoxContainer" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ShieldBar" type="TextureProgressBar" parent="MarginContainer/VBoxContainer/Bars"]
+layout_mode = 2
+max_value = 100.0
+value = 100.0
+texture_under = SubResource("PlaceholderTexture2D_bar")
+texture_progress = SubResource("PlaceholderTexture2D_bar")
+tint_under = Color(0.1, 0.15, 0.25, 0.6)
+tint_progress = Color(0.2, 0.8, 1, 0.85)
+
+[node name="ShieldLabel" type="Label" parent="MarginContainer/VBoxContainer/Bars/ShieldBar"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 8.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(0.8, 0.95, 1, 1)
+theme_override_font_sizes/font_size = 12
+text = "SHD: 100 / 100"
+vertical_alignment = 1
+
+[node name="HullBar" type="TextureProgressBar" parent="MarginContainer/VBoxContainer/Bars"]
+layout_mode = 2
+max_value = 100.0
+value = 100.0
+texture_under = SubResource("PlaceholderTexture2D_bar")
+texture_progress = SubResource("PlaceholderTexture2D_bar")
+tint_under = Color(0.25, 0.12, 0.08, 0.6)
+tint_progress = Color(1, 0.55, 0.2, 0.85)
+
+[node name="HullLabel" type="Label" parent="MarginContainer/VBoxContainer/Bars/HullBar"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 8.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(1, 0.9, 0.8, 1)
+theme_override_font_sizes/font_size = 12
+text = "HUL: 100 / 100"
+vertical_alignment = 1
+
+[node name="Info" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="SpeedLabel" type="Label" parent="MarginContainer/VBoxContainer/Info"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.85, 1, 1)
+theme_override_font_sizes/font_size = 13
+text = "SPD:   0 m/s"
+
+[node name="BoostLabel" type="Label" parent="MarginContainer/VBoxContainer/Info"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.7, 0.8, 0.7)
+theme_override_font_sizes/font_size = 13
+text = "BOOST [READY]"

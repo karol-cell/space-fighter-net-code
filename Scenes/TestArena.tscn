@@ -2,6 +2,7 @@
 
 [ext_resource type="PackedScene" path="res://Entities/Ship/BaseShip.tscn" id="1_baseship_scene"]
 [ext_resource type="Script" path="res://Entities/Controllers/PCRig.gd" id="2_pcrig"]
+[ext_resource type="PackedScene" path="res://UI/FlightHUD.tscn" id="3_flighthud_scene"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_space"]
 sky_top_color = Color(0.01, 0.014, 0.03, 1)
@@ -75,6 +76,7 @@ shadow_enabled = true
 [node name="PCRig" type="Node" parent="." node_paths=PackedStringArray("target_ship")]
 script = ExtResource("2_pcrig")
 target_ship = NodePath("../BaseShip")
+
 
 [node name="ReferenceObjects" type="Node3D" parent="."]
 
@@ -150,3 +152,15 @@ mesh = SubResource("SphereMesh_asteroid_lg")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -35, -110)
 mesh = SubResource("BoxMesh_block_md")
 
+[node name="FlightHUD" parent="." instance=ExtResource("3_flighthud_scene")]
+
+[node name="TargetDummies" type="Node3D" parent="."]
+
+[node name="TargetDummy01" parent="TargetDummies" instance=ExtResource("1_baseship_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -60)
+
+[node name="TargetDummy02" parent="TargetDummies" instance=ExtResource("1_baseship_scene")]
+transform = Transform3D(0.866025, 0, -0.5, 0, 1, 0, 0.5, 0, 0.866025, -35, 12, -80)
+
+[node name="TargetDummy03" parent="TargetDummies" instance=ExtResource("1_baseship_scene")]
+transform = Transform3D(0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107, 45, -10, -100)
