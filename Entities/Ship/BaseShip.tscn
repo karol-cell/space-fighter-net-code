@@ -1,0 +1,89 @@
+[gd_scene format=3 uid="uid://base_ship_scene"]
+
+[ext_resource type="Script" path="res://Entities/Ship/BaseShip.gd" id="1_baseship"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_hull"]
+radius = 1.1
+height = 5.4
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_hull"]
+albedo_color = Color(0.72, 0.76, 0.82, 1)
+metallic = 0.55
+roughness = 0.35
+
+[sub_resource type="BoxMesh" id="BoxMesh_fuselage"]
+material = SubResource("StandardMaterial3D_hull")
+size = Vector3(1.1, 0.72, 4.0)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_nose"]
+material = SubResource("StandardMaterial3D_hull")
+top_radius = 0.04
+bottom_radius = 0.55
+height = 1.8
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cockpit"]
+albedo_color = Color(0.1, 0.25, 0.4, 1)
+metallic = 0.2
+roughness = 0.1
+
+[sub_resource type="BoxMesh" id="BoxMesh_cockpit"]
+material = SubResource("StandardMaterial3D_cockpit")
+size = Vector3(0.72, 0.42, 1.35)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wing"]
+albedo_color = Color(0.28, 0.34, 0.44, 1)
+metallic = 0.4
+roughness = 0.45
+
+[sub_resource type="BoxMesh" id="BoxMesh_wing"]
+material = SubResource("StandardMaterial3D_wing")
+size = Vector3(2.8, 0.14, 1.45)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_thruster"]
+albedo_color = Color(0.2, 0.85, 1.0, 1)
+emission_enabled = true
+emission = Color(0.15, 0.75, 1.0, 1)
+emission_energy_multiplier = 3.5
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_thruster"]
+material = SubResource("StandardMaterial3D_thruster")
+top_radius = 0.42
+bottom_radius = 0.32
+height = 0.5
+
+[node name="BaseShip" type="CharacterBody3D"]
+script = ExtResource("1_baseship")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0, 0, 0)
+shape = SubResource("CapsuleShape3D_hull")
+
+[node name="VisualModel" type="Node3D" parent="."]
+
+[node name="Fuselage" type="MeshInstance3D" parent="VisualModel"]
+mesh = SubResource("BoxMesh_fuselage")
+
+[node name="NoseCone" type="MeshInstance3D" parent="VisualModel"]
+transform = Transform3D(1, 0, 0, 0, -4.37114e-08, 1, 0, -1, -4.37114e-08, 0, 0, -2.9)
+mesh = SubResource("CylinderMesh_nose")
+
+[node name="Cockpit" type="MeshInstance3D" parent="VisualModel"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, -0.6)
+mesh = SubResource("BoxMesh_cockpit")
+
+[node name="LeftWing" type="MeshInstance3D" parent="VisualModel"]
+transform = Transform3D(0.927184, 0, -0.374607, 0, 1, 0, 0.374607, 0, 0.927184, -1.75, -0.06, 0.65)
+mesh = SubResource("BoxMesh_wing")
+
+[node name="RightWing" type="MeshInstance3D" parent="VisualModel"]
+transform = Transform3D(0.927184, 0, 0.374607, 0, 1, 0, -0.374607, 0, 0.927184, 1.75, -0.06, 0.65)
+mesh = SubResource("BoxMesh_wing")
+
+[node name="EngineThruster" type="MeshInstance3D" parent="VisualModel"]
+transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0, 0, 2.2)
+mesh = SubResource("CylinderMesh_thruster")
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.987688, 0.156434, 0, -0.156434, 0.987688, 0, 3.2, 9.5)
+current = true
+far = 4000.0
