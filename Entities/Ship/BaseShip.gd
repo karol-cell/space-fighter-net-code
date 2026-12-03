@@ -57,6 +57,13 @@ func _ready() -> void:
 	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 
+func set_as_local_player(is_local: bool) -> void:
+	var cam: Camera3D = get_node_or_null("Camera3D") as Camera3D
+	if cam:
+		cam.current = is_local
+		if is_local:
+			cam.make_current()
+
 func _physics_process(delta: float) -> void:
 	if is_dead:
 		return

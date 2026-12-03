@@ -2,7 +2,7 @@ class_name PCRig
 extends Node
 
 ## PC input controller (Xbox gamepad + Keyboard/Mouse fallback).
-## Reads InputMap actions and captured mouse motion, then writes normalized
+## Reads InputMap actions and accumulated mouse motion, then writes normalized
 ## control commands into target_ship without mutating ship physics directly.
 
 @export var target_ship: BaseShip = null
@@ -16,6 +16,8 @@ var _mouse_delta: Vector2 = Vector2.ZERO
 func _ready() -> void:
 	if start_mouse_captured:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if target_ship:
+		target_ship.set_as_local_player(true)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -61,4 +63,3 @@ func _physics_process(delta: float) -> void:
 	)
 	target_ship.is_boosting = Input.is_action_pressed("boost")
 	target_ship.fire_primary_input = Input.is_action_pressed("fire_primary")
-
