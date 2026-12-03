@@ -39,6 +39,7 @@ var fire_primary_input: bool = false
 var current_hull: float = 100.0
 var current_shield: float = 100.0
 var is_dead: bool = false
+var owner_peer_id: int = 1
 
 var _angular_velocity: Vector3 = Vector3.ZERO
 var _fire_timer: float = 0.0
@@ -61,18 +62,45 @@ func set_as_local_player(is_local: bool) -> void:
 	var cam: Camera3D = get_node_or_null("Camera3D") as Camera3D
 	if cam:
 		cam.current = is_local
-		if is_local:
-			cam.make_current()
 
 func _physics_process(delta: float) -> void:
 	if is_dead:
 		return
 
-	_update_timers(delta)
-	_apply_rotation(delta)
-	_apply_thrust_and_inertia(delta)
-	_handle_weapons(delta)
-	move_and_slide()
+	if multiplayer.has_multiplayer_peer():
+		if is_multiplayer_authority():
+			_update_timers(delta)
+			_apply_rotation(delta)
+			_apply_thrust_and_inertia(delta)
+			_handle_weapons(delta)
+			move_and_slide()
+			_replicate_state.rpc(global_transform, velocity, current_hull, current_shield)
+	else:
+		_update_timers(delta)
+		_apply_rotation(delta)
+		_apply_thrust_and_inertia(delta)
+		_handle_weapons(delta)
+		move_and_slide()
+
+
+@rpc("any_peer", "call_local", "unreliable_ordered")
+func _sync_input(p_throttle: float, p_strafe: Vector2, p_rotation: Vector3, p_boosting: bool, p_fire: bool) -> void:
+	throttle_input = p_throttle
+	strafe_input = p_strafe
+	rotation_input = p_rotation
+	is_boosting = p_boosting
+	fire_primary_input = p_fire
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _replicate_state(p_transform: Transform3D, p_velocity: Vector3, p_hull: float, p_shield: float) -> void:
+	if not is_multiplayer_authority():
+		global_transform = p_transform
+		velocity = p_velocity
+		if not is_equal_approx(current_hull, p_hull) or not is_equal_approx(current_shield, p_shield):
+			current_hull = p_hull
+			current_shield = p_shield
+			health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 
 func _update_timers(delta: float) -> void:
@@ -150,6 +178,9 @@ func _apply_thrust_and_inertia(delta: float) -> void:
 
 	velocity = forward_dir * forward_speed + right_dir * right_speed + up_dir * up_speed
 
+		if is_local:
+			cam.make_current()
+
 
 func _handle_weapons(_delta: float) -> void:
 	if not fire_primary_input or _fire_timer > 0.0:
@@ -177,14 +208,15 @@ func _handle_weapons(_delta: float) -> void:
 		hit_success = true
 		var collider: Object = result.collider
 		if collider and collider.has_method("apply_damage"):
-			collider.apply_damage(laser_damage, 0)
+			collider.apply_damage(laser_damage, owner_peer_id)
 
-	_spawn_tracer(left_muzzle.global_transform.origin if left_muzzle else global_transform.origin, hit_point)
-	_spawn_tracer(right_muzzle.global_transform.origin if right_muzzle else global_transform.origin, hit_point)
+	_spawn_tracer.rpc(left_muzzle.global_transform.origin if left_muzzle else global_transform.origin, hit_point)
+	_spawn_tracer.rpc(right_muzzle.global_transform.origin if right_muzzle else global_transform.origin, hit_point)
 
 	weapon_fired.emit(hit_point, hit_success)
 
 
+@rpc("authority", "call_local", "reliable")
 func _spawn_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
 	var mesh_inst: MeshInstance3D = MeshInstance3D.new()
 	var cylinder: CylinderMesh = CylinderMesh.new()
@@ -217,6 +249,9 @@ func apply_damage(amount: float, attacker_peer_id: int = 0) -> void:
 	if is_dead:
 		return
 
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+
 	_shield_regen_timer = shield_regen_delay
 	var remaining_damage: float = amount
 
@@ -237,10 +272,10 @@ func apply_damage(amount: float, attacker_peer_id: int = 0) -> void:
 		is_dead = true
 		velocity = Vector3.ZERO
 		ship_destroyed.emit(self, attacker_peer_id)
-		_respawn.call_deferred()
+		_respawn_authoritative.call_deferred()
 
 
-func _respawn() -> void:
+func _respawn_authoritative() -> void:
 	await get_tree().create_timer(3.0).timeout
 	current_hull = max_hull
 	current_shield = max_shield
