@@ -20,19 +20,21 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 #### `Entities/Ship/BaseShip.gd`
 - **Class:** `class_name BaseShip extends CharacterBody3D` (The Doll)
-- **Responsibility:** 6DOF flight physics with inertia (`linear_drag`, `angular_drag`) and light strafe, physical ship/asteroid collisions with velocity bounce, regenerating shields + hull health, authoritative hitscan laser firing + tracer beams, hit confirmation feedback, and Deathmatch respawn lifecycle.
+- **Responsibility:** 6DOF flight physics with inertia (`linear_drag`, `angular_drag`) and light strafe, physical ship/asteroid collisions with velocity deflection, regenerating shields + hull health, authoritative hitscan laser firing + tracer beams, hit marker feedback, hit impact/mesh flash visuals, 3D destruction explosion effects, and Deathmatch respawn lifecycle.
 - **Signals:** `health_changed(hull, max_hull, shield, max_shield)`, `weapon_fired(hit_point, hit_success)`, `ship_destroyed(ship, attacker_peer_id)`.
 - **Public Interface & State:**
   - Inputs: `throttle_input: float`, `strafe_input: Vector2`, `rotation_input: Vector3`, `is_boosting: bool`, `fire_primary_input: bool`.
   - State: `current_hull: float`, `current_shield: float`, `is_dead: bool`, `owner_peer_id: int`.
-  - Methods: `set_as_local_player(is_local: bool) -> void`, `apply_damage(amount: float, attacker_peer_id: int = 0) -> void`.
+  - Methods: `set_as_local_player(is_local: bool) -> void`, `apply_damage(amount: float, attacker_peer_id: int = 0, hit_pos: Vector3 = Vector3.INF) -> void`.
 - **Multiplayer & RPC Rules:**
-  - `_physics_process`: Runs physics/weapons and `_replicate_state.rpc(...)` when `is_multiplayer_authority()` is true (or locally in single-player). Also runs `_check_collisions()` for impact speed damage (>18 m/s) and velocity bouncing.
+  - `_physics_process`: Runs physics/weapons and `_replicate_state.rpc(...)` when `is_multiplayer_authority()` is true (or locally in single-player). Also runs `_check_collisions()` for impact speed damage (>18 m/s) and velocity deflection.
   - `@rpc("any_peer", "call_local", "unreliable_ordered") func _sync_input(...)`: Receives normalized controls.
   - `@rpc("authority", "call_remote", "unreliable") func _replicate_state(...)`: Replicates `global_transform`, `velocity`, `current_hull`, `current_shield`.
   - `@rpc("authority", "call_local", "reliable") func _spawn_tracer(start_pos, end_pos)`: Spawns fading tracer cylinders on all peers.
   - `@rpc("authority", "call_local", "reliable") func _notify_hit_success()`: Triggers local hitmarker feedback when a hit is confirmed by the server.
-  - `@rpc("authority", "call_local", "reliable") func _set_ship_visibility(visible_state)`: Hides/shows the ship mesh and disables/enables collision during respawn delays.
+  - `@rpc("authority", "call_local", "unreliable") func _spawn_hit_effect(hit_pos, is_shield_hit)`: Spawns glowing impact spark at `hit_pos` and briefly flashes target ship material emission (cyan for shield, orange/red for hull) for 0.12s.
+  - `@rpc("authority", "call_local", "reliable") func _spawn_explosion_effect(pos)`: Spawns self-cleaning 3D fireball tween and GPUParticles3D spark burst on ship destruction.
+  - `@rpc("authority", "call_local", "reliable") func _set_ship_visibility(visible_state)`: Hides/shows the ship mesh and disables/enables collision shapes during respawn delays.
   - `apply_damage`: Guarded by `multiplayer.is_server()` in multiplayer; updates scoreboard via `NetworkManager.record_kill` / `record_death` and triggers `_respawn_authoritative()` after `3.0s` when `current_hull <= 0.0`.
 
 #### `Entities/Ship/BaseShip.tscn`
