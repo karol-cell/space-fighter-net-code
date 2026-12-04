@@ -12,6 +12,7 @@ extends CanvasLayer
 @onready var hull_label: Label = $MarginContainer/VBoxContainer/Bars/HullBar/HullLabel
 @onready var speed_label: Label = $MarginContainer/VBoxContainer/Info/SpeedLabel
 @onready var boost_label: Label = $MarginContainer/VBoxContainer/Info/BoostLabel
+@onready var control_mode_label: Label = $MarginContainer/VBoxContainer/Info/ControlModeLabel
 @onready var crosshair: Control = $CrosshairCenter/Crosshair
 @onready var hitmarker: Control = $CrosshairCenter/Hitmarker
 @onready var scoreboard_label: Label = $TopRightContainer/ScoreboardLabel
@@ -49,39 +50,59 @@ func set_target_ship(ship: BaseShip) -> void:
 		_on_health_changed(target_ship.current_hull, target_ship.max_hull, target_ship.current_shield, target_ship.max_shield)
 
 
+func update_control_mode(mouse_flight_enabled: bool) -> void:
+	if control_mode_label:
+		if mouse_flight_enabled:
+			control_mode_label.text = "CTRL: MOUSE FLIGHT [M]"
+			control_mode_label.modulate = Color(0.2, 0.9, 1.0, 1.0)
+		else:
+			control_mode_label.text = "CTRL: KEYBOARD [M]"
+			control_mode_label.modulate = Color(0.6, 0.7, 0.8, 0.7)
+
+
 func _process(_delta: float) -> void:
 	if not target_ship or target_ship.is_queued_for_deletion():
 		return
 
 	var spd: float = target_ship.velocity.length()
-	speed_label.text = "SPD: %3.0f m/s" % spd
+	if is_instance_valid(speed_label):
+		speed_label.text = "SPD: %3.0f m/s" % spd
 
-	if target_ship.is_boosting:
-		boost_label.text = "BOOST [ACTIVE]"
-		boost_label.modulate = Color(0.2, 0.9, 1.0, 1.0)
-	else:
-		boost_label.text = "BOOST [READY]"
-		boost_label.modulate = Color(0.6, 0.7, 0.8, 0.7)
+	if is_instance_valid(boost_label):
+		if target_ship.is_boosting:
+			boost_label.text = "BOOST [ACTIVE]"
+			boost_label.modulate = Color(0.2, 0.9, 1.0, 1.0)
+		else:
+			boost_label.text = "BOOST [READY]"
+			boost_label.modulate = Color(0.6, 0.7, 0.8, 0.7)
 
 
 func _on_health_changed(hull: float, max_h: float, shield: float, max_s: float) -> void:
+	if not is_instance_valid(shield_progress) or not is_instance_valid(hull_progress):
+		return
+		
 	shield_progress.max_value = max_s
 	shield_progress.value = shield
-	shield_label.text = "SHD: %3.0f / %3.0f" % [shield, max_s]
+	if is_instance_valid(shield_label):
+		shield_label.text = "SHD: %3.0f / %3.0f" % [shield, max_s]
 
 	hull_progress.max_value = max_h
 	hull_progress.value = hull
-	hull_label.text = "HUL: %3.0f / %3.0f" % [hull, max_h]
+	if is_instance_valid(hull_label):
+		hull_label.text = "HUL: %3.0f / %3.0f" % [hull, max_h]
 
 
 func _on_weapon_fired(_hit_point: Vector3, hit_success: bool) -> void:
-	if hit_success:
+	if hit_success and is_instance_valid(hitmarker):
 		hitmarker.modulate.a = 1.0
 		var tween: Tween = create_tween()
 		tween.tween_property(hitmarker, "modulate:a", 0.0, 0.12)
 
 
 func _on_scores_updated(scores: Dictionary) -> void:
+	if not is_instance_valid(scoreboard_label):
+		return
+		
 	var text: String = "=== DEATHMATCH ==="
 	for peer_id in scores:
 		var stats: Dictionary = scores[peer_id]

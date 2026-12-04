@@ -194,6 +194,12 @@ theme_override_colors/font_color = Color(0.6, 0.7, 0.8, 0.7)
 theme_override_font_sizes/font_size = 13
 text = "BOOST [READY]"
 
+[node name="ControlModeLabel" type="Label" parent="MarginContainer/VBoxContainer/Info"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.7, 0.8, 0.7)
+theme_override_font_sizes/font_size = 13
+text = "CTRL: KEYBOARD [M]"
+
 [node name="TopRightContainer" type="MarginContainer" parent="."]
 anchors_preset = 1
 anchor_left = 1.0

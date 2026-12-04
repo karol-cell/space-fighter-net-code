@@ -47,9 +47,13 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 #### `Entities/Controllers/PCRig.gd`
 - **Class:** `class_name PCRig extends Node` (PC Input Controller)
 - **Responsibility:** Captures mouse (`Escape` toggles `MOUSE_MODE_CAPTURED` / `MOUSE_MODE_VISIBLE`), reads `project.godot` InputMap actions + `InputEventMouseMotion`, and drives `target_ship`.
-- **Exports:** `target_ship: BaseShip`, `mouse_sensitivity: float`, `invert_mouse_y: bool`, `start_mouse_captured: bool`.
+- **Exports:** `target_ship: BaseShip`, `mouse_sensitivity: float`, `invert_mouse_y: bool`, `start_mouse_captured: bool`, `mouse_flight_enabled: bool` (defaults to `true`).
+- **Signals:** `mouse_flight_mode_changed(enabled: bool)`.
+- **Flight Modes:**
+- **Keyboard/Gamepad:** Standard WASD / Flight Layout (Left Stick Y = Throttle, Left Stick X = Yaw, Right Stick Y = Inverted Pitch, Right Stick X = Roll).
+- **Mouse Flight (Default `true`, Toggle `M`):** Mouse X/Y directly maps to Yaw/Pitch combined smoothly with keyboard/gamepad actions.
 - **Authority & Setup (`_ready`):** Sets `target_ship.owner_peer_id` and `target_ship.set_multiplayer_authority(peer_id)`, calls `target_ship.set_as_local_player(true)` for the local ship, and binds `FlightHUD`.
-- **Input Dispatch (`_physics_process`):** Sends normalized inputs via `target_ship._sync_input.rpc(...)` in multiplayer, or writes properties directly in single-player.
+- **Input Dispatch (`_physics_process`):** Sends normalized inputs via `target_ship._sync_input.rpc(...)` in multiplayer, or writes properties directly in single-player. Applies smoothing to mouse flight inputs and maintains captured mouse state.
 
 ### `Network/`
 
@@ -63,7 +67,7 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 #### `Scenes/TestArena.tscn`
 - **Root:** `TestArena` (`Node3D`).
-- **Contents:** Dark space `WorldEnvironment`, `DirectionalLight3D`, player `BaseShip`, `PCRig` (targeting `../BaseShip`), 18 static `MeshInstance3D` reference blocks/pillars/asteroids (with `StaticBody3D` + `CollisionShape3D` colliders), `FlightHUD` (`UI/FlightHUD.tscn`), and 3 static dummy `BaseShip` instances (`TargetDummy01`–`03`).
+- **Contents:** Dark space `WorldEnvironment`, `DirectionalLight3D`, player `BaseShip`, `PCRig` (targeting `../BaseShip`), 18 static reference blocks/pillars/asteroids (with `StaticBody3D` + `CollisionShape3D` colliders), `FlightHUD` (`UI/FlightHUD.tscn`), and 3 static dummy `BaseShip` instances (`TargetDummy01`–`03`).
 
 ### `UI/`
 
@@ -74,5 +78,5 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 #### `UI/FlightHUD.gd` & `UI/FlightHUD.tscn`
 - **Class:** `class_name FlightHUD extends CanvasLayer` (Base: `CanvasLayer`)
-- **Responsibility:** Displays center crosshair, hitmarker flash (`_on_weapon_fired`), shield/hull progress bars, speed (`m/s`), boost state, and a top-right Deathmatch K/D scoreboard (`_on_scores_updated`).
-- **Key Methods:** `set_target_ship(ship: BaseShip) -> void`, `set_as_local_player(ship: BaseShip) -> void`.
+- **Responsibility:** Displays center crosshair, hitmarker flash (`_on_weapon_fired`), shield/hull progress bars, speed (`m/s`), boost state, control mode status (`CTRL: KEYBOARD` vs `CTRL: MOUSE FLIGHT`), and a top-right Deathmatch K/D scoreboard (`_on_scores_updated`).
+- **Key Methods:** `set_target_ship(ship: BaseShip) -> void`, `set_as_local_player(ship: BaseShip) -> void`, `update_control_mode(mouse_flight_enabled: bool) -> void`.

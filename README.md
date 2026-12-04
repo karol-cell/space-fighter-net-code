@@ -15,14 +15,15 @@ All `InputMap` actions use a `0.15` deadzone with dual **Keyboard + Mouse** and 
 
 | Action / Function | Keyboard + Mouse | Xbox Controller |
 | :--- | :--- | :--- |
-| **Pitch Up / Down** | Mouse Y / `Up` & `Down` Arrows | Right Stick Y |
-| **Yaw Left / Right** | Mouse X / `Left` & `Right` Arrows | Right Stick X |
-| **Roll Left / Right** | `Q` / `E` | `LB` / `RB` |
+| **Pitch Up / Down** | Mouse Y / `Up` & `Down` Arrows | Right Stick Y (Inverted: Down=Up) |
+| **Yaw Left / Right** | Mouse X / `Left` & `Right` Arrows | Left Stick X |
+| **Roll Left / Right** | `Q` / `E` | Right Stick X |
 | **Thrust Forward / Back** | `W` / `S` | Left Stick Y |
-| **Strafe Left / Right** | `A` / `D` | Left Stick X |
+| **Strafe Left / Right** | `A` / `D` | Left / Right Bumpers or D-Pad |
 | **Strafe Up / Down** | `Space` / `Ctrl` | `D-Pad Up` (or `L3`) / `D-Pad Down` (or `B`) |
 | **Fire Primary** | `Left Mouse Button` | `RT` (Right Trigger) |
 | **Boost** | `Left Shift` | `LT` (Left Trigger) or `A` |
+| **Toggle Mouse Flight** | `M` | — |
 | **Toggle Mouse Capture** | `Escape` | — |
 
 ---
