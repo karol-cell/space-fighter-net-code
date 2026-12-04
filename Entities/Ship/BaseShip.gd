@@ -44,11 +44,14 @@ var owner_peer_id: int = 1
 var _angular_velocity: Vector3 = Vector3.ZERO
 var _fire_timer: float = 0.0
 var _shield_regen_timer: float = 0.0
+var _collision_damage_cooldown: float = 0.0
 var _spawn_transform: Transform3D = Transform3D.IDENTITY
 
 @onready var left_muzzle: Marker3D = $VisualModel/LeftMuzzle
 @onready var right_muzzle: Marker3D = $VisualModel/RightMuzzle
 @onready var camera_3d: Camera3D = $Camera3D
+@onready var collision_shape: CollisionShape3D = $CollisionShape3D
+@onready var visual_model: Node3D = $VisualModel
 
 
 func _ready() -> void:
@@ -62,6 +65,9 @@ func set_as_local_player(is_local: bool) -> void:
 	var cam: Camera3D = get_node_or_null("Camera3D") as Camera3D
 	if cam:
 		cam.current = is_local
+		if is_local:
+			cam.make_current()
+
 
 func _physics_process(delta: float) -> void:
 	if is_dead:
@@ -74,6 +80,7 @@ func _physics_process(delta: float) -> void:
 			_apply_thrust_and_inertia(delta)
 			_handle_weapons(delta)
 			move_and_slide()
+			_check_collisions()
 			_replicate_state.rpc(global_transform, velocity, current_hull, current_shield)
 	else:
 		_update_timers(delta)
@@ -81,6 +88,21 @@ func _physics_process(delta: float) -> void:
 		_apply_thrust_and_inertia(delta)
 		_handle_weapons(delta)
 		move_and_slide()
+		_check_collisions()
+
+
+func _check_collisions() -> void:
+	if _collision_damage_cooldown > 0.0:
+		_collision_damage_cooldown -= get_process_delta_time()
+
+	for i in range(get_slide_collision_count()):
+		var collision: KinematicCollision3D = get_slide_collision(i)
+		var impact_speed: float = velocity.length()
+		if impact_speed > 18.0 and _collision_damage_cooldown <= 0.0:
+			_collision_damage_cooldown = 0.4
+			var dmg: float = (impact_speed - 18.0) * 1.2
+			apply_damage(dmg, 0)
+			velocity = velocity.bounce(collision.get_normal()) * 0.4
 
 
 @rpc("any_peer", "call_local", "unreliable_ordered")
@@ -90,18 +112,6 @@ func _sync_input(p_throttle: float, p_strafe: Vector2, p_rotation: Vector3, p_bo
 	rotation_input = p_rotation
 	is_boosting = p_boosting
 	fire_primary_input = p_fire
-
-
-@rpc("authority", "call_remote", "unreliable")
-func _replicate_state(p_transform: Transform3D, p_velocity: Vector3, p_hull: float, p_shield: float) -> void:
-	if not is_multiplayer_authority():
-		global_transform = p_transform
-		velocity = p_velocity
-		if not is_equal_approx(current_hull, p_hull) or not is_equal_approx(current_shield, p_shield):
-			current_hull = p_hull
-			current_shield = p_shield
-			health_changed.emit(current_hull, max_hull, current_shield, max_shield)
-
 
 func _update_timers(delta: float) -> void:
 	if _fire_timer > 0.0:
@@ -178,9 +188,6 @@ func _apply_thrust_and_inertia(delta: float) -> void:
 
 	velocity = forward_dir * forward_speed + right_dir * right_speed + up_dir * up_speed
 
-		if is_local:
-			cam.make_current()
-
 
 func _handle_weapons(_delta: float) -> void:
 	if not fire_primary_input or _fire_timer > 0.0:
@@ -209,11 +216,29 @@ func _handle_weapons(_delta: float) -> void:
 		var collider: Object = result.collider
 		if collider and collider.has_method("apply_damage"):
 			collider.apply_damage(laser_damage, owner_peer_id)
+			_notify_hit_success.rpc_id(owner_peer_id)
 
 	_spawn_tracer.rpc(left_muzzle.global_transform.origin if left_muzzle else global_transform.origin, hit_point)
 	_spawn_tracer.rpc(right_muzzle.global_transform.origin if right_muzzle else global_transform.origin, hit_point)
 
 	weapon_fired.emit(hit_point, hit_success)
+
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _replicate_state(p_transform: Transform3D, p_velocity: Vector3, p_hull: float, p_shield: float) -> void:
+	if not is_multiplayer_authority():
+		global_transform = p_transform
+		velocity = p_velocity
+		if not is_equal_approx(current_hull, p_hull) or not is_equal_approx(current_shield, p_shield):
+			current_hull = p_hull
+			current_shield = p_shield
+			health_changed.emit(current_hull, max_hull, current_shield, max_shield)
+
+
+@rpc("authority", "call_local", "reliable")
+func _notify_hit_success() -> void:
+	weapon_fired.emit(global_transform.origin, true)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -272,14 +297,36 @@ func apply_damage(amount: float, attacker_peer_id: int = 0) -> void:
 		is_dead = true
 		velocity = Vector3.ZERO
 		ship_destroyed.emit(self, attacker_peer_id)
-		_respawn_authoritative.call_deferred()
+		_set_ship_visibility.rpc(false)
+		_respawn_authoritative.call_deferred(attacker_peer_id)
 
 
-func _respawn_authoritative() -> void:
+@rpc("authority", "call_local", "reliable")
+func _set_ship_visibility(visible_state: bool) -> void:
+	if visual_model:
+		visual_model.visible = visible_state
+	if collision_shape:
+		collision_shape.disabled = not visible_state
+
+
+func _respawn_authoritative(attacker_peer_id: int) -> void:
+	if attacker_peer_id > 0 and NetworkManager.has_method("record_kill"):
+		NetworkManager.record_kill(attacker_peer_id, owner_peer_id)
+	elif attacker_peer_id == 0 and NetworkManager.has_method("record_death"):
+		NetworkManager.record_death(owner_peer_id)
+
 	await get_tree().create_timer(3.0).timeout
+
 	current_hull = max_hull
 	current_shield = max_shield
 	is_dead = false
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.randomize()
+	var offset: Vector3 = Vector3(rng.randf_range(-60.0, 60.0), rng.randf_range(-20.0, 20.0), rng.randf_range(-80.0, 80.0))
 	global_transform = _spawn_transform
+	global_transform.origin += offset
 	velocity = Vector3.ZERO
+
+	_set_ship_visibility.rpc(true)
 	health_changed.emit(current_hull, max_hull, current_shield, max_shield)

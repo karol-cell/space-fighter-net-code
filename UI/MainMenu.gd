@@ -13,6 +13,7 @@ func _ready() -> void:
 	host_button.pressed.connect(_on_host_pressed)
 	join_button.pressed.connect(_on_join_pressed)
 
+	NetworkManager.connection_succeeded.connect(_on_connection_succeeded)
 	NetworkManager.server_connection_failed.connect(_on_connection_failed)
 	NetworkManager.server_disconnected_from_host.connect(_on_server_disconnected)
 	NetworkManager.player_connected.connect(_on_player_connected)
@@ -48,17 +49,12 @@ func _on_join_pressed() -> void:
 		status_label.text = "Failed to create client (Error: %d)" % err
 		host_button.disabled = false
 		join_button.disabled = false
-		return
 
-	# Wait briefly for connection success signal
-	await get_tree().create_timer(1.2).timeout
-	if multiplayer.multiplayer_peer and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-		status_label.text = "Connected! Loading arena..."
-		await get_tree().create_timer(0.4).timeout
-		get_tree().change_scene_to_file("res://Scenes/TestArena.tscn")
-	else:
-		# If connected asynchronously via signal
-		pass
+
+func _on_connection_succeeded() -> void:
+	status_label.text = "Connected! Loading arena..."
+	await get_tree().create_timer(0.2).timeout
+	get_tree().change_scene_to_file("res://Scenes/TestArena.tscn")
 
 
 func _on_player_connected(id: int) -> void:
