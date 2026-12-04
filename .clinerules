@@ -1,5 +1,9 @@
 # SpaceFighter_NetCode — Architecture & Coding Rules
 
+## 0. Documentation Workflow (Mandatory)
+- **Read First:** Always read `ARCHITECTURE.md` at the start of any task to understand existing classes, scene hierarchies, and RPC contracts.
+- **Keep Updated:** Update `ARCHITECTURE.md` whenever new scripts, `.tscn` scenes, or `@rpc` methods are added or modified.
+
 ## 1. Engine & Language
 - **Engine:** Godot 4.x (4.7, Forward+, Jolt Physics).
 - **Language:** Strictly typed GDScript across all scripts.
@@ -45,3 +49,8 @@
   - Roll: `roll_left`, `roll_right` (LB/RB + Q/E).
   - Thrust / Strafe: `thrust_forward`, `thrust_backward` (Left Stick Y + W/S), `strafe_left`, `strafe_right` (Left Stick X + A/D), `strafe_up`, `strafe_down` (D-Pad Up/Down or Left Stick Click/B + Space/Ctrl).
   - Combat / Boost: `fire_primary` (RT + Left Mouse Button), `boost` (LT or A + Left Shift).
+
+## Definition of Done (Mandatory Documentation Sync)
+- **Start of Task:** Read `ARCHITECTURE.md` first before scanning directories or editing files so you know existing classes, signals, and RPC paths without wasting API calls.
+- **End of Task:** Whenever you create, rename, delete, or significantly modify any `.gd` script, `.tscn` scene, Autoload, signal, or `@rpc` method (such as adding new ships, weapons, controllers, or UI panels), you MUST update `ARCHITECTURE.md` (and `README.md` if controls or setup steps changed) before calling `attempt_completion`.
+- Keep entries in `ARCHITECTURE.md` concise: `class_name` / base node, file path, single-sentence responsibility, key signals/RPCs, and authority owner (Server vs. Client).
