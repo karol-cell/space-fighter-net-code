@@ -1,4 +1,3 @@
-class_name NetworkManager
 extends Node
 
 ## Manages ENetMultiplayerPeer networking (Listen Server on port 7777 for Radmin VPN / Hamachi).

@@ -52,7 +52,7 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 ### `Network/`
 
 #### `Network/NetworkManager.gd`
-- **Class:** `class_name NetworkManager extends Node` (Registered Autoload: `NetworkManager`)
+- **Class:** `extends Node` (Registered Autoload: `NetworkManager` — Note: `class_name` is omitted to avoid shadowing the global Autoload singleton).
 - **Responsibility:** Manages `ENetMultiplayerPeer` lifecycle on default port `7777` (`MAX_CLIENTS = 8`) and tracks Deathmatch kills/deaths scores (`player_scores`).
 - **Signals:** `player_connected(peer_id: int)`, `player_disconnected(peer_id: int)`, `connection_succeeded()`, `server_connection_failed()`, `server_disconnected_from_host()`, `scores_updated(scores: Dictionary)`.
 - **Key Methods:** `host_game(port: int = 7777) -> Error`, `join_game(ip: String, port: int = 7777) -> Error`, `disconnect_from_game() -> void`, `record_kill(killer_id: int, victim_id: int) -> void`, `record_death(victim_id: int) -> void`.
