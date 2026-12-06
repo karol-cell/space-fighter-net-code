@@ -3,9 +3,19 @@
 A 3D first-person space combat multiplayer prototype built in **Godot 4.7** (**Forward+**, **Jolt Physics**) using strictly typed GDScript.
 
 ## Overview
-- **Architecture:** Strict **Doll-Controller** separation (`BaseShip` handles 6DOF flight physics, weapons, and health/shields without reading hardware `Input`; `PCRig` reads PC/gamepad input and sends normalized commands). This keeps the ship decoupled so a future `VRRig` can drop in cleanly.
-- **Networking:** Server-Authoritative **Listen Server** using `ENetMultiplayerPeer` on default UDP port **`7777`**, designed for direct IP connections over LAN, **Radmin VPN**, or **Hamachi**.
-- **Game Mode:** Free-for-All Deathmatch (in progress).
+- **Architecture:** Strict **Doll-Controller** separation (`BaseShip` handles 6DOF flight physics, weapons, and health/shields without reading hardware `Input`; `PCRig` reads PC/gamepad input and sends normalized commands).
+- **Networking:** Dual-Transport Listen Server model:
+  - **SteamWORKS (GodotSteam):** Public P2P lobbies, Steam invites, and nicknames for internet play.
+  - **Local ENet:** Direct IP (port `7777`) for LAN, Radmin VPN, or local single-PC multi-instance testing.
+- **Game Mode:** Free-for-All Deathmatch.
+
+---
+
+## Steam Integration
+This project uses **GodotSteam GDExtension**. 
+- To run with Steam, ensure the Steam client is open. 
+- The project uses AppID `480` (Spacewar) for testing.
+- Steam features (lobbies, nicknames) will automatically disable if Steam is not running, falling back to Local ENet mode.
 
 ---
 
@@ -30,20 +40,21 @@ All `InputMap` actions use a `0.15` deadzone with dual **Keyboard + Mouse** and 
 
 ## Quickstart Guide
 
-### 1. Run Locally
-1. Open `project.godot` in **Godot 4.7+**.
-2. Press **Play (`F5`)** to launch the main scene (`res://UI/MainMenu.tscn`).
-3. Click **HOST GAME (Port 7777)** to start a Listen Server and load `Scenes/TestArena.tscn`.
+### 1. Run with Steam (Internet Play)
+1. Ensure Steam is running.
+2. Launch the game.
+3. Click **Host Steam Lobby** to create a public lobby.
+4. Friends can find the lobby via **Refresh Lobbies** or you can use **Invite Friends** to open the Steam overlay.
 
-### 2. Test Two Instances on One Machine (`127.0.0.1`)
-1. In the Godot editor, open **Debug → Customize Run Instances...** and enable **2** instances (or run a second exported/editor instance).
-2. On **Instance 1 (Host)**: Click **HOST GAME (Port 7777)**.
-3. On **Instance 2 (Client)**: Leave the IP field at `127.0.0.1` and click **JOIN GAME**.
+### 2. Run Local / Dev Test (`127.0.0.1`)
+1. In the Godot editor, open **Debug → Customize Run Instances...** and enable **2** instances.
+2. On **Instance 1**: Click **LOCAL HOST (Port 7777)**.
+3. On **Instance 2**: Click **LOCAL JOIN** (IP `127.0.0.1`).
 
 ### 3. Host / Join Over Radmin VPN or Hamachi
-1. Ensure all players are connected to the same **Radmin VPN** or **Hamachi** virtual network.
-2. **Host:** Allow UDP port `7777` through the OS firewall if prompted, launch the game, and click **HOST GAME (Port 7777)**. Share your virtual LAN IPv4 address (from Radmin VPN / Hamachi) with friends.
-3. **Clients:** Launch the game, type the host's virtual LAN IPv4 address into the IP field, and click **JOIN GAME**.
+1. Ensure all players are on the same virtual network.
+2. **Host:** Click **LOCAL HOST (Port 7777)**.
+3. **Clients:** Enter the host's virtual IPv4 and click **LOCAL JOIN**.
 
 ---
 
@@ -56,10 +67,12 @@ space-fighter-net-code/
 ├── Entities/
 │   ├── Controllers/       # Input/AI/VR rigs (PCRig.gd)
 │   └── Ship/              # Ship doll scene & script (BaseShip.tscn, BaseShip.gd)
-├── Network/               # ENet session & peer management (NetworkManager.gd)
+├── Network/               # SteamManager.gd & NetworkManager.gd
 ├── Scenes/                # Playable 3D arenas (TestArena.tscn)
 ├── UI/                    # Menus and HUD (MainMenu.*, FlightHUD.*)
 ├── .clinerules            # Project architecture & coding rules
 ├── ARCHITECTURE.md        # Technical map of scripts, scenes, and RPCs
+├── README.md              # Project overview and controls
+├── steam_appid.txt        # Steam AppID (480)
 └── project.godot          # Engine, input map, autoload, and physics config
 ```

@@ -108,7 +108,8 @@ func _on_scores_updated(scores: Dictionary) -> void:
 		var stats: Dictionary = scores[peer_id]
 		var k: int = stats.get("kills", 0)
 		var d: int = stats.get("deaths", 0)
-		var label: String = "Host (1)" if peer_id == 1 else "Player (%d)" % peer_id
+		var player_name: String = NetworkManager.get_player_name(peer_id)
+		var label: String = "%s (%d)" % [player_name, peer_id]
 		if multiplayer.has_multiplayer_peer() and peer_id == multiplayer.get_unique_id():
 			label += " [YOU]"
 		text += "\n%s — K: %d | D: %d" % [label, k, d]
