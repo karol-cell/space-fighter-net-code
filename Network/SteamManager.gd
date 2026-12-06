@@ -7,6 +7,9 @@ signal lobby_joined_success(lobby_id: int, host_steam_id: int)
 signal lobby_list_updated(lobbies: Array[Dictionary])
 signal lobby_invite_accepted(lobby_id: int)
 
+const GAME_LOBBY_KEY: String = "game_id"
+const GAME_LOBBY_VALUE: String = "SpaceFighter_NetCode_v1"
+
 var is_steam_running: bool = false
 var steam_id: int = 0
 var steam_username: String = ""
@@ -85,7 +88,8 @@ func request_lobby_list() -> void:
 		return
 
 	print("SteamManager: Requesting lobby list...")
-	# Add filters if needed, then request list
+	# Filter strictly to lobbies created by this game (avoids unrelated AppID 480 lobbies)
+	Steam.addRequestLobbyListStringFilter(GAME_LOBBY_KEY, GAME_LOBBY_VALUE, Steam.LOBBY_COMPARISON_EQUAL)
 	Steam.addRequestLobbyListDistanceFilter(Steam.LOBBY_DISTANCE_FILTER_WORLDWIDE)
 	Steam.requestLobbyList()
 
@@ -112,6 +116,7 @@ func _on_lobby_created(connect_result: int, lobby_id: int) -> void:
 		current_lobby_id = lobby_id
 		print("SteamManager: Lobby created successfully! ID: %d" % lobby_id)
 		# Set lobby metadata
+		Steam.setLobbyData(lobby_id, GAME_LOBBY_KEY, GAME_LOBBY_VALUE)
 		Steam.setLobbyData(lobby_id, "name", "%s's Lobby" % steam_username)
 		Steam.setLobbyData(lobby_id, "mode", "Deathmatch")
 		lobby_created_success.emit(lobby_id)
@@ -132,20 +137,23 @@ func _on_lobby_joined(lobby_id: int, _permissions: int, _locked: bool, response:
 
 func _on_lobby_match_list(lobbies: Array) -> void:
 	var parsed_lobbies: Array[Dictionary] = []
-	for l_id in lobbies:
+	for l_id: Variant in lobbies:
 		var lobby_id: int = int(l_id)
-		var name: String = Steam.getLobbyData(lobby_id, "name")
-		if name.is_empty():
+		if Steam.getLobbyData(lobby_id, GAME_LOBBY_KEY) != GAME_LOBBY_VALUE:
+			continue
+
+		var lobby_name: String = Steam.getLobbyData(lobby_id, "name")
+		if lobby_name.is_empty():
 			var owner_id: int = Steam.getLobbyOwner(lobby_id)
 			var owner_name: String = Steam.getFriendPersonaName(owner_id) if owner_id > 0 else "Unknown"
-			name = "%s's Lobby" % owner_name
+			lobby_name = "%s's Lobby" % owner_name
 
 		var num_members: int = Steam.getNumLobbyMembers(lobby_id)
 		var max_members: int = Steam.getLobbyMemberLimit(lobby_id)
 
 		parsed_lobbies.append({
 			"lobby_id": lobby_id,
-			"name": name,
+			"name": lobby_name,
 			"num_members": num_members,
 			"max_members": max_members
 		})

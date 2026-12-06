@@ -53,11 +53,17 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 ### `Network/`
 
+#### `Network/SteamManager.gd`
+- **Class:** `extends Node` (Registered Autoload: `SteamManager`).
+- **Responsibility:** Manages Steamworks initialization (`steamInitEx(480, true)`), callbacks (`Steam.run_callbacks()`), lobby creation/joining/searching (tagged & filtered via `game_id = "SpaceFighter_NetCode_v1"` so unrelated AppID `480` lobbies are excluded), and Steam overlay friend invitations.
+- **Signals:** `lobby_created_success(lobby_id: int)`, `lobby_joined_success(lobby_id: int, host_steam_id: int)`, `lobby_list_updated(lobbies: Array[Dictionary])`, `lobby_invite_accepted(lobby_id: int)`.
+- **Key Methods:** `create_lobby(max_players: int = 8) -> void`, `join_lobby(lobby_id: int) -> void`, `request_lobby_list() -> void`, `leave_lobby() -> void`, `activate_invite_dialog() -> void`.
+
 #### `Network/NetworkManager.gd`
 - **Class:** `extends Node` (Registered Autoload: `NetworkManager` — Note: `class_name` is omitted to avoid shadowing the global Autoload singleton).
-- **Responsibility:** Manages `ENetMultiplayerPeer` lifecycle on default port `7777` (`MAX_CLIENTS = 8`) and tracks Deathmatch kills/deaths scores (`player_scores`).
+- **Responsibility:** Manages dual multiplayer transports: Steam P2P (`SteamMultiplayerPeer`) and local Listen Server (`ENetMultiplayerPeer` on port `7777`, `MAX_CLIENTS = 8`), player display names, and tracks Deathmatch kills/deaths scores (`player_scores`).
 - **Signals:** `player_connected(peer_id: int)`, `player_disconnected(peer_id: int)`, `connection_succeeded()`, `server_connection_failed()`, `server_disconnected_from_host()`, `scores_updated(scores: Dictionary)`.
-- **Key Methods:** `host_game(port: int = 7777) -> Error`, `join_game(ip: String, port: int = 7777) -> Error`, `disconnect_from_game() -> void`, `record_kill(killer_id: int, victim_id: int) -> void`, `record_death(victim_id: int) -> void`.
+- **Key Methods:** `host_steam_lobby(max_players: int = 8) -> void`, `join_steam_lobby(lobby_id: int) -> void`, `host_local_game(port: int = 7777) -> Error`, `join_local_game(ip: String = "127.0.0.1", port: int = 7777) -> Error`, `disconnect_from_game() -> void`, `record_kill(killer_id: int, victim_id: int) -> void`, `record_death(victim_id: int) -> void`.
 
 ### `Scenes/`
 

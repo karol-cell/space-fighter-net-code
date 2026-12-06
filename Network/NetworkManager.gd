@@ -71,6 +71,16 @@ func host_game(port: int = DEFAULT_PORT) -> Error:
 func join_game(ip: String, port: int = DEFAULT_PORT) -> Error:
 	disconnect_from_game()
 
+	var enet_peer := ENetMultiplayerPeer.new()
+	var err: Error = enet_peer.create_client(ip, port)
+	if err != OK:
+		return err
+
+	multiplayer_peer = enet_peer
+	multiplayer.multiplayer_peer = multiplayer_peer
+	print("NetworkManager: Joining local ENet server at %s:%d" % [ip, port])
+	return OK
+
 
 # --- Steam P2P Methods ---
 
@@ -120,16 +130,6 @@ func _on_steam_lobby_joined(lobby_id: int, host_steam_id: int) -> void:
 
 
 # --- Common Networking & Scoreboard ---
-
-	var enet_peer := ENetMultiplayerPeer.new()
-	var err: Error = enet_peer.create_client(ip, port)
-	if err != OK:
-		return err
-
-	multiplayer_peer = enet_peer
-	multiplayer.multiplayer_peer = multiplayer_peer
-	print("NetworkManager: Joining local ENet server at %s:%d" % [ip, port])
-	return OK
 
 
 func disconnect_from_game() -> void:
