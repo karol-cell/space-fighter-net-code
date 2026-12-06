@@ -1,12 +1,30 @@
 [gd_scene format=3 uid="uid://flight_hud_scene"]
 
 [ext_resource type="Script" path="res://UI/FlightHUD.gd" id="1_flighthud"]
+[ext_resource type="Shader" path="res://Assets/Shaders/damage_vignette.gdshader" id="2_damage_vignette"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_damage_vignette"]
+shader = ExtResource("2_damage_vignette")
+shader_parameter/vignette_color = Color(0.95, 0.08, 0.06, 0.85)
+shader_parameter/intensity = 0.0
+shader_parameter/inner_radius = 0.42
+shader_parameter/outer_radius = 0.98
 
 [sub_resource type="PlaceholderTexture2D" id="PlaceholderTexture2D_bar"]
 size = Vector2(220, 16)
 
 [node name="FlightHUD" type="CanvasLayer"]
 script = ExtResource("1_flighthud")
+
+[node name="DamageVignette" type="ColorRect" parent="."]
+material = SubResource("ShaderMaterial_damage_vignette")
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
 
 [node name="CrosshairCenter" type="Control" parent="."]
 layout_mode = 3

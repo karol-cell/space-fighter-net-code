@@ -3,23 +3,38 @@
 [ext_resource type="PackedScene" path="res://Entities/Ship/BaseShip.tscn" id="1_baseship_scene"]
 [ext_resource type="Script" path="res://Entities/Controllers/PCRig.gd" id="2_pcrig"]
 [ext_resource type="PackedScene" path="res://UI/FlightHUD.tscn" id="3_flighthud_scene"]
+[ext_resource type="Shader" path="res://Assets/Shaders/space_sky.gdshader" id="4_space_sky_shader"]
+[ext_resource type="PackedScene" path="res://Scenes/StationRing.tscn" id="5_station_ring_scene"]
 
-[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_space"]
-sky_top_color = Color(0.01, 0.014, 0.03, 1)
-sky_horizon_color = Color(0.02, 0.028, 0.055, 1)
-ground_bottom_color = Color(0.008, 0.01, 0.022, 1)
-ground_horizon_color = Color(0.02, 0.028, 0.055, 1)
-sun_angle_max = 8.0
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_space_sky"]
+shader = ExtResource("4_space_sky_shader")
+shader_parameter/star_threshold = 0.994
+shader_parameter/star_frequency = 0.8
+shader_parameter/star_brightness = 1.2
 
 [sub_resource type="Sky" id="Sky_space"]
-sky_material = SubResource("ProceduralSkyMaterial_space")
+sky_material = SubResource("ShaderMaterial_space_sky")
 
 [sub_resource type="Environment" id="Environment_space"]
 background_mode = 2
 sky = SubResource("Sky_space")
 ambient_light_source = 2
-ambient_light_color = Color(0.14, 0.17, 0.25, 1)
-ambient_light_energy = 0.65
+ambient_light_color = Color(0.12, 0.15, 0.22, 1)
+ambient_light_energy = 0.5
+tonemap_mode = 3
+glow_enabled = true
+glow_levels/1 = 1.0
+glow_levels/2 = 1.0
+glow_levels/3 = 1.0
+glow_levels/4 = 0.5
+glow_levels/5 = 0.5
+glow_intensity = 0.85
+glow_strength = 1.0
+glow_bloom = 0.18
+glow_blend_mode = 1
+glow_hdr_threshold = 1.0
+glow_hdr_scale = 1.5
+glow_hdr_luminance_cap = 12.0
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rock_dark"]
 albedo_color = Color(0.32, 0.34, 0.38, 1)
@@ -88,7 +103,7 @@ shadow_enabled = true
 
 [node name="BaseShip" parent="." instance=ExtResource("1_baseship_scene")]
 
-[node name="PCRig" type="Node" parent="." node_paths=PackedStringArray("target_ship")]
+[node name="PCRig" type="Node3D" parent="." node_paths=PackedStringArray("target_ship")]
 script = ExtResource("2_pcrig")
 target_ship = NodePath("../BaseShip")
 
@@ -149,7 +164,7 @@ collision_layer = 1
 shape = SubResource("SphereShape3D_asteroid_md")
 
 [node name="Asteroid06" type="MeshInstance3D" parent="ReferenceObjects"]
-transform = Transform3D(0.95, 0, 0.31, 0, 1, 0, -0.31, 0, 0.95, -85, -16, -150)
+transform = Transform3D(0.951057, 0, 0.309017, 0, 1, 0, -0.309017, 0, 0.951057, -85, -16, -150)
 mesh = SubResource("BoxMesh_block_md")
 
 [node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid06"]
@@ -172,7 +187,7 @@ collision_layer = 1
 shape = SubResource("SphereShape3D_asteroid_lg")
 
 [node name="Asteroid08" type="MeshInstance3D" parent="ReferenceObjects"]
-transform = Transform3D(0.7, -0.3, 0.64, 0.42, 0.9, 0, -0.58, 0.27, 0.76, -130, 42, -240)
+transform = Transform3D(0.643329, 0.408287, -0.647717, -0.38072, 0.912836, 0.147138, 0.664082, 0.012015, 0.747562, -130, 42, -240)
 mesh = SubResource("BoxMesh_block_md")
 
 [node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid08"]
@@ -289,6 +304,23 @@ collision_layer = 1
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/RefBlock18/StaticBody3D"]
 shape = SubResource("BoxShape3D_block_md")
+
+
+[node name="Landmarks" type="Node3D" parent="."]
+
+[node name="StationRing01" parent="Landmarks" instance=ExtResource("5_station_ring_scene")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -200)
+
+[node name="StationRing02" parent="Landmarks" instance=ExtResource("5_station_ring_scene")]
+transform = Transform3D(0.866025, -0.5, 0, 0.5, 0.866025, 0, 0, 0, 1, 60, 40, -350)
+trim_color = Color(1, 0.4, 0.15, 1)
+
+[node name="StationRing03" parent="Landmarks" instance=ExtResource("5_station_ring_scene")]
+transform = Transform3D(0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107, -80, -20, -500)
+trim_color = Color(0.8, 0.15, 1, 1)
+
+[node name="StationRing04" parent="Landmarks" instance=ExtResource("5_station_ring_scene")]
+transform = Transform3D(1, 0, 0, 0, 0.866025, -0.5, 0, 0.5, 0.866025, 0, 100, -700)
 
 [node name="FlightHUD" parent="." instance=ExtResource("3_flighthud_scene")]
 
