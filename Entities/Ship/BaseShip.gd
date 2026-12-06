@@ -4,6 +4,7 @@ extends CharacterBody3D
 signal health_changed(hull: float, max_hull: float, shield: float, max_shield: float)
 signal weapon_fired(hit_point: Vector3, hit_success: bool)
 signal ship_destroyed(ship: BaseShip, attacker_peer_id: int)
+signal damage_taken(is_shield_hit: bool, hull_hit: bool)
 
 @export_group("Linear Flight")
 @export var max_forward_speed: float = 80.0
@@ -49,6 +50,11 @@ var _spawn_transform: Transform3D = Transform3D.IDENTITY
 var _hit_flash_tween: Tween = null
 var _is_hit_flashing: bool = false
 var _original_material_overrides: Dictionary = {}
+var _shield_material: ShaderMaterial = null
+var _shield_flare_tween: Tween = null
+var _prev_replicated_hull: float = 100.0
+var _prev_replicated_shield: float = 100.0
+var _last_hit_effect_time_ms: int = 0
 
 @onready var left_muzzle: Marker3D = $VisualModel/LeftMuzzle
 @onready var right_muzzle: Marker3D = $VisualModel/RightMuzzle
@@ -58,12 +64,26 @@ var _original_material_overrides: Dictionary = {}
 @onready var engine_light: OmniLight3D = $VisualModel/EngineLight if has_node("VisualModel/EngineLight") else null
 @onready var engine_trail: GPUParticles3D = $VisualModel/EngineTrail if has_node("VisualModel/EngineTrail") else null
 @onready var engine_thruster: MeshInstance3D = $VisualModel/EngineThruster if has_node("VisualModel/EngineThruster") else null
+@onready var shield_bubble: MeshInstance3D = $VisualModel/ShieldBubble if has_node("VisualModel/ShieldBubble") else null
+@onready var damage_smoke: GPUParticles3D = $VisualModel/DamageSmoke if has_node("VisualModel/DamageSmoke") else null
+@onready var damage_sparks: GPUParticles3D = $VisualModel/DamageSparks if has_node("VisualModel/DamageSparks") else null
 
 
 func _ready() -> void:
 	current_hull = max_hull
 	current_shield = max_shield
+	_prev_replicated_hull = current_hull
+	_prev_replicated_shield = current_shield
 	_spawn_transform = global_transform
+
+	if shield_bubble:
+		var base_shield_mat: Material = shield_bubble.get_active_material(0)
+		if base_shield_mat is ShaderMaterial:
+			_shield_material = (base_shield_mat as ShaderMaterial).duplicate() as ShaderMaterial
+			shield_bubble.material_override = _shield_material
+			_shield_material.set_shader_parameter("hit_intensity", 0.0)
+		shield_bubble.visible = false
+
 	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 
@@ -78,6 +98,7 @@ func set_as_local_player(is_local: bool) -> void:
 func _physics_process(delta: float) -> void:
 	if is_dead:
 		_update_engine_vfx(delta)
+		_update_damage_vfx()
 		return
 
 	if multiplayer.has_multiplayer_peer():
@@ -101,6 +122,37 @@ func _physics_process(delta: float) -> void:
 		_check_collisions(delta, pre_slide_velocity)
 
 	_update_engine_vfx(delta)
+	_update_damage_vfx()
+
+
+func _update_damage_vfx() -> void:
+	if is_dead or (visual_model and not visual_model.visible):
+		if damage_smoke:
+			damage_smoke.emitting = false
+		if damage_sparks:
+			damage_sparks.emitting = false
+		return
+
+	var hull_ratio: float = current_hull / maxf(max_hull, 1.0)
+	if hull_ratio <= 0.25:
+		if damage_smoke:
+			damage_smoke.emitting = true
+			damage_smoke.amount_ratio = 1.0
+		if damage_sparks:
+			damage_sparks.emitting = true
+			damage_sparks.amount_ratio = 1.0
+	elif hull_ratio <= 0.50:
+		if damage_smoke:
+			damage_smoke.emitting = true
+			damage_smoke.amount_ratio = 0.45
+		if damage_sparks:
+			damage_sparks.emitting = true
+			damage_sparks.amount_ratio = 0.3
+	else:
+		if damage_smoke:
+			damage_smoke.emitting = false
+		if damage_sparks:
+			damage_sparks.emitting = false
 
 
 func _update_engine_vfx(delta: float) -> void:
@@ -295,10 +347,18 @@ func _replicate_state(p_transform: Transform3D, p_velocity: Vector3, p_hull: flo
 	if not is_multiplayer_authority():
 		global_transform = p_transform
 		velocity = p_velocity
+		var took_hull_dmg: bool = p_hull < _prev_replicated_hull - 0.01
+		var took_shield_dmg: bool = p_shield < _prev_replicated_shield - 0.01
+		_prev_replicated_hull = p_hull
+		_prev_replicated_shield = p_shield
 		if not is_equal_approx(current_hull, p_hull) or not is_equal_approx(current_shield, p_shield):
 			current_hull = p_hull
 			current_shield = p_shield
 			health_changed.emit(current_hull, max_hull, current_shield, max_shield)
+		if (took_hull_dmg or took_shield_dmg) and (Time.get_ticks_msec() - _last_hit_effect_time_ms) > 60:
+			damage_taken.emit(took_shield_dmg, took_hull_dmg)
+			if took_shield_dmg:
+				_trigger_shield_flare(global_position + -global_transform.basis.z * 2.0)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -360,15 +420,22 @@ func apply_damage(amount: float, attacker_peer_id: int = 0, hit_pos: Vector3 = V
 	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 	var actual_hit_pos: Vector3 = global_position if hit_pos == Vector3.INF else hit_pos
-	var is_shield_hit: bool = had_shield and remaining_damage <= 0.0
+	var shield_hit: bool = had_shield
+	var hull_hit: bool = remaining_damage > 0.0
 	if multiplayer.has_multiplayer_peer():
-		_spawn_hit_effect.rpc(actual_hit_pos, is_shield_hit)
+		_spawn_hit_effect.rpc(actual_hit_pos, shield_hit, hull_hit)
 	else:
-		_spawn_hit_effect(actual_hit_pos, is_shield_hit)
+		_spawn_hit_effect(actual_hit_pos, shield_hit, hull_hit)
 
 	if current_hull <= 0.0 and not is_dead:
 		is_dead = true
 		velocity = Vector3.ZERO
+		_angular_velocity = Vector3.ZERO
+		throttle_input = 0.0
+		strafe_input = Vector2.ZERO
+		rotation_input = Vector3.ZERO
+		is_boosting = false
+		fire_primary_input = false
 		ship_destroyed.emit(self, attacker_peer_id)
 		if multiplayer.has_multiplayer_peer():
 			_spawn_explosion_effect.rpc(global_position)
@@ -380,10 +447,21 @@ func apply_damage(amount: float, attacker_peer_id: int = 0, hit_pos: Vector3 = V
 
 
 @rpc("authority", "call_local", "unreliable")
-func _spawn_hit_effect(hit_pos: Vector3, is_shield_hit: bool) -> void:
+func _spawn_hit_effect(hit_pos: Vector3, is_shield_hit: bool, hull_hit: bool = false) -> void:
+	_last_hit_effect_time_ms = Time.get_ticks_msec()
+	damage_taken.emit(is_shield_hit, hull_hit)
+
 	var scene_root: Node = get_tree().current_scene if get_tree().current_scene else get_tree().root
 
-	# 1. Spawn glowing impact sphere at hit_pos
+	# 1. Trigger spherical energy shield flare if shields absorbed damage
+	if is_shield_hit:
+		_trigger_shield_flare(hit_pos)
+
+	# 2. Spawn sharp metallic spark burst on hull impacts when shields are depleted/pierced
+	if hull_hit:
+		_spawn_hull_sparks(hit_pos, scene_root)
+
+	# 3. Spawn glowing impact flash sphere at hit_pos
 	var spark: MeshInstance3D = MeshInstance3D.new()
 	var sphere: SphereMesh = SphereMesh.new()
 	sphere.radius = 0.45
@@ -394,7 +472,7 @@ func _spawn_hit_effect(hit_pos: Vector3, is_shield_hit: bool) -> void:
 	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	spark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	spark_mat.emission_enabled = true
-	if is_shield_hit:
+	if is_shield_hit and not hull_hit:
 		spark_mat.albedo_color = Color(0.2, 0.9, 1.0, 0.95)
 		spark_mat.emission = Color(0.15, 0.85, 1.0, 1.0)
 		spark_mat.emission_energy_multiplier = 4.5
@@ -414,21 +492,21 @@ func _spawn_hit_effect(hit_pos: Vector3, is_shield_hit: bool) -> void:
 	spark_tween.tween_property(spark_mat, "albedo_color:a", 0.0, 0.15)
 	spark_tween.chain().tween_callback(spark.queue_free)
 
-	# 2. Flash target ship's mesh material emission cleanly for 0.12s
+	# 4. Flash target ship's hull mesh material emission cleanly for 0.12s
 	if not visual_model:
 		return
 
 	if not _is_hit_flashing:
 		_original_material_overrides.clear()
 		for child in visual_model.get_children():
-			if child is MeshInstance3D:
+			if child is MeshInstance3D and child != shield_bubble:
 				var mesh_node: MeshInstance3D = child as MeshInstance3D
 				_original_material_overrides[mesh_node] = mesh_node.material_override
 		_is_hit_flashing = true
 
-	var flash_color: Color = Color(0.15, 0.85, 1.0, 1.0) if is_shield_hit else Color(1.0, 0.3, 0.08, 1.0)
+	var flash_color: Color = Color(0.15, 0.85, 1.0, 1.0) if (is_shield_hit and not hull_hit) else Color(1.0, 0.3, 0.08, 1.0)
 	for child in visual_model.get_children():
-		if child is MeshInstance3D:
+		if child is MeshInstance3D and child != shield_bubble:
 			var mesh_node: MeshInstance3D = child as MeshInstance3D
 			var base_mat: Material = _original_material_overrides.get(mesh_node, null) as Material
 			if base_mat == null and mesh_node.mesh != null:
@@ -459,11 +537,141 @@ func _restore_hit_flash_materials() -> void:
 	_is_hit_flashing = false
 
 
+func _trigger_shield_flare(hit_pos: Vector3) -> void:
+	if not shield_bubble or not _shield_material:
+		return
+	if is_dead or (visual_model and not visual_model.visible):
+		return
+
+	var local_hit: Vector3 = shield_bubble.to_local(hit_pos)
+	var local_dir: Vector3 = local_hit.normalized() if local_hit.length_squared() > 0.001 else Vector3.FORWARD
+	_shield_material.set_shader_parameter("hit_local_dir", local_dir)
+	_shield_material.set_shader_parameter("hit_intensity", 1.0)
+	shield_bubble.visible = true
+
+	if _shield_flare_tween and _shield_flare_tween.is_valid():
+		_shield_flare_tween.kill()
+	_shield_flare_tween = create_tween()
+	_shield_flare_tween.tween_method(
+		func(val: float) -> void:
+			if is_instance_valid(_shield_material):
+				_shield_material.set_shader_parameter("hit_intensity", val),
+		1.0,
+		0.0,
+		0.35
+	).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_shield_flare_tween.tween_callback(func() -> void:
+		if is_instance_valid(shield_bubble):
+			shield_bubble.visible = false
+	)
+
+
+func _spawn_hull_sparks(hit_pos: Vector3, scene_root: Node) -> void:
+	var sparks: GPUParticles3D = GPUParticles3D.new()
+	sparks.one_shot = true
+	sparks.explosiveness = 1.0
+	sparks.amount = 26
+	sparks.lifetime = 0.35
+
+	var outward_dir: Vector3 = hit_pos - global_position
+	outward_dir = outward_dir.normalized() if outward_dir.length_squared() > 0.001 else Vector3.UP
+
+	var proc_mat: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	proc_mat.particle_flag_align_y = true
+	proc_mat.direction = outward_dir
+	proc_mat.spread = 70.0
+	proc_mat.initial_velocity_min = 14.0
+	proc_mat.initial_velocity_max = 32.0
+	proc_mat.gravity = Vector3.ZERO
+	proc_mat.damping_min = 3.0
+	proc_mat.damping_max = 6.0
+	proc_mat.scale_min = 0.5
+	proc_mat.scale_max = 1.2
+
+	var grad: Gradient = Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	grad.colors = PackedColorArray([Color(1.0, 0.96, 0.75, 1.0), Color(1.0, 0.58, 0.15, 0.95), Color(0.5, 0.12, 0.02, 0.0)])
+	var grad_tex: GradientTexture1D = GradientTexture1D.new()
+	grad_tex.gradient = grad
+	proc_mat.color_ramp = grad_tex
+	sparks.process_material = proc_mat
+
+	var streak_mesh: BoxMesh = BoxMesh.new()
+	streak_mesh.size = Vector3(0.045, 0.42, 0.045)
+	var streak_mat: StandardMaterial3D = StandardMaterial3D.new()
+	streak_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	streak_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	streak_mat.vertex_color_use_as_albedo = true
+	streak_mat.emission_enabled = true
+	streak_mat.emission = Color(1.0, 0.65, 0.2, 1.0)
+	streak_mat.emission_energy_multiplier = 6.0
+	streak_mesh.material = streak_mat
+	sparks.draw_pass_1 = streak_mesh
+
+	scene_root.add_child(sparks)
+	sparks.global_position = hit_pos
+	sparks.emitting = true
+
+	var cleanup_tween: Tween = sparks.create_tween()
+	cleanup_tween.tween_interval(0.55)
+	cleanup_tween.tween_callback(sparks.queue_free)
+
+
 @rpc("authority", "call_local", "reliable")
 func _spawn_explosion_effect(pos: Vector3) -> void:
 	var scene_root: Node = get_tree().current_scene if get_tree().current_scene else get_tree().root
+	_spawn_explosion_flash_and_shockwave(pos, scene_root)
+	_spawn_explosion_fireball_core(pos, scene_root)
+	_spawn_explosion_smoke_cloud(pos, scene_root)
+	_spawn_explosion_debris_streaks(pos, scene_root)
 
-	# 1. Expanding glowing fireball MeshInstance3D
+
+func _spawn_explosion_flash_and_shockwave(pos: Vector3, scene_root: Node) -> void:
+	# 1. Bright initial OmniLight3D flash decaying over 0.25s
+	var flash_light: OmniLight3D = OmniLight3D.new()
+	flash_light.light_color = Color(1.0, 0.78, 0.45, 1.0)
+	flash_light.light_energy = 16.0
+	flash_light.omni_range = 65.0
+	flash_light.omni_attenuation = 1.4
+	scene_root.add_child(flash_light)
+	flash_light.global_position = pos
+
+	var light_tween: Tween = flash_light.create_tween()
+	light_tween.tween_property(flash_light, "light_energy", 0.0, 0.25).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_EXPO)
+	light_tween.tween_callback(flash_light.queue_free)
+
+	# 2. Expanding emissive shockwave torus ring
+	var ring: MeshInstance3D = MeshInstance3D.new()
+	var torus: TorusMesh = TorusMesh.new()
+	torus.inner_radius = 0.75
+	torus.outer_radius = 1.0
+	torus.rings = 24
+	torus.ring_segments = 16
+	ring.mesh = torus
+
+	var ring_mat: StandardMaterial3D = StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	ring_mat.albedo_color = Color(1.0, 0.72, 0.3, 0.95)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(1.0, 0.6, 0.15, 1.0)
+	ring_mat.emission_energy_multiplier = 6.0
+	ring.material_override = ring_mat
+
+	scene_root.add_child(ring)
+	ring.global_position = pos
+	ring.rotation = Vector3(randf_range(-0.6, 0.6), randf_range(0.0, TAU), randf_range(-0.6, 0.6))
+	ring.scale = Vector3.ONE * 0.6
+
+	var ring_tween: Tween = ring.create_tween()
+	ring_tween.set_parallel(true)
+	ring_tween.tween_property(ring, "scale", Vector3.ONE * 14.0, 0.45).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	ring_tween.tween_property(ring_mat, "albedo_color:a", 0.0, 0.45).set_ease(Tween.EASE_IN)
+	ring_tween.chain().tween_callback(ring.queue_free)
+
+	# 3. Expanding inner plasma shockwave sphere
 	var fireball: MeshInstance3D = MeshInstance3D.new()
 	var sphere: SphereMesh = SphereMesh.new()
 	sphere.radius = 1.0
@@ -473,10 +681,11 @@ func _spawn_explosion_effect(pos: Vector3) -> void:
 	var fireball_mat: StandardMaterial3D = StandardMaterial3D.new()
 	fireball_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fireball_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fireball_mat.albedo_color = Color(1.0, 0.65, 0.15, 0.95)
+	fireball_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fireball_mat.albedo_color = Color(1.0, 0.85, 0.5, 0.95)
 	fireball_mat.emission_enabled = true
-	fireball_mat.emission = Color(1.0, 0.5, 0.05, 1.0)
-	fireball_mat.emission_energy_multiplier = 4.5
+	fireball_mat.emission = Color(1.0, 0.55, 0.12, 1.0)
+	fireball_mat.emission_energy_multiplier = 5.5
 	fireball.material_override = fireball_mat
 
 	scene_root.add_child(fireball)
@@ -485,47 +694,168 @@ func _spawn_explosion_effect(pos: Vector3) -> void:
 
 	var fireball_tween: Tween = fireball.create_tween()
 	fireball_tween.set_parallel(true)
-	fireball_tween.tween_property(fireball, "scale", Vector3.ONE * 7.5, 0.55).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	fireball_tween.tween_property(fireball_mat, "albedo_color:a", 0.0, 0.55).set_ease(Tween.EASE_IN)
+	fireball_tween.tween_property(fireball, "scale", Vector3.ONE * 9.0, 0.38).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	fireball_tween.tween_property(fireball_mat, "albedo_color:a", 0.0, 0.38).set_ease(Tween.EASE_IN)
 	fireball_tween.chain().tween_callback(fireball.queue_free)
 
-	# 2. Burst of GPUParticles3D debris/sparks
-	var particles: GPUParticles3D = GPUParticles3D.new()
-	particles.one_shot = true
-	particles.explosiveness = 1.0
-	particles.amount = 36
-	particles.lifetime = 0.7
+
+func _spawn_explosion_fireball_core(pos: Vector3, scene_root: Node) -> void:
+	var core: GPUParticles3D = GPUParticles3D.new()
+	core.one_shot = true
+	core.explosiveness = 0.92
+	core.amount = 42
+	core.lifetime = 0.65
 
 	var proc_mat: ParticleProcessMaterial = ParticleProcessMaterial.new()
-	proc_mat.direction = Vector3(0.0, 1.0, 0.0)
+	proc_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	proc_mat.emission_sphere_radius = 1.2
 	proc_mat.spread = 180.0
-	proc_mat.initial_velocity_min = 12.0
-	proc_mat.initial_velocity_max = 32.0
+	proc_mat.initial_velocity_min = 3.0
+	proc_mat.initial_velocity_max = 12.0
 	proc_mat.gravity = Vector3.ZERO
-	proc_mat.damping_min = 2.0
-	proc_mat.damping_max = 5.0
-	proc_mat.scale_min = 0.4
-	proc_mat.scale_max = 1.2
-	proc_mat.color = Color(1.0, 0.68, 0.2, 1.0)
-	particles.process_material = proc_mat
+	proc_mat.damping_min = 4.0
+	proc_mat.damping_max = 7.0
+	proc_mat.scale_min = 1.2
+	proc_mat.scale_max = 2.8
 
-	var spark_mesh: SphereMesh = SphereMesh.new()
-	spark_mesh.radius = 0.18
-	spark_mesh.height = 0.36
-	var spark_mat: StandardMaterial3D = StandardMaterial3D.new()
-	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	spark_mat.vertex_color_use_as_albedo = true
-	spark_mat.albedo_color = Color(1.0, 0.7, 0.2, 1.0)
-	spark_mat.emission_enabled = true
-	spark_mat.emission = Color(1.0, 0.55, 0.1, 1.0)
-	spark_mat.emission_energy_multiplier = 4.0
-	spark_mesh.material = spark_mat
-	particles.draw_pass_1 = spark_mesh
+	var grad: Gradient = Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.3, 0.7, 1.0])
+	grad.colors = PackedColorArray([
+		Color(1.0, 0.96, 0.82, 1.0),
+		Color(1.0, 0.55, 0.12, 0.95),
+		Color(0.65, 0.14, 0.03, 0.7),
+		Color(0.25, 0.04, 0.01, 0.0)
+	])
+	var grad_tex: GradientTexture1D = GradientTexture1D.new()
+	grad_tex.gradient = grad
+	proc_mat.color_ramp = grad_tex
+	core.process_material = proc_mat
 
-	scene_root.add_child(particles)
-	particles.global_position = pos
-	particles.emitting = true
-	get_tree().create_timer(1.0).timeout.connect(particles.queue_free)
+	var sphere_mesh: SphereMesh = SphereMesh.new()
+	sphere_mesh.radius = 0.75
+	sphere_mesh.height = 1.5
+	sphere_mesh.radial_segments = 8
+	sphere_mesh.rings = 4
+	var core_mat: StandardMaterial3D = StandardMaterial3D.new()
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	core_mat.vertex_color_use_as_albedo = true
+	core_mat.emission_enabled = true
+	core_mat.emission = Color(1.0, 0.55, 0.1, 1.0)
+	core_mat.emission_energy_multiplier = 3.5
+	sphere_mesh.material = core_mat
+	core.draw_pass_1 = sphere_mesh
+
+	scene_root.add_child(core)
+	core.global_position = pos
+	core.emitting = true
+
+	var cleanup_tween: Tween = core.create_tween()
+	cleanup_tween.tween_interval(1.0)
+	cleanup_tween.tween_callback(core.queue_free)
+
+
+func _spawn_explosion_smoke_cloud(pos: Vector3, scene_root: Node) -> void:
+	var smoke: GPUParticles3D = GPUParticles3D.new()
+	smoke.one_shot = true
+	smoke.explosiveness = 0.85
+	smoke.amount = 28
+	smoke.lifetime = 1.8
+
+	var proc_mat: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	proc_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	proc_mat.emission_sphere_radius = 1.6
+	proc_mat.spread = 180.0
+	proc_mat.initial_velocity_min = 2.0
+	proc_mat.initial_velocity_max = 8.0
+	proc_mat.gravity = Vector3.ZERO
+	proc_mat.damping_min = 2.5
+	proc_mat.damping_max = 4.5
+	proc_mat.scale_min = 1.8
+	proc_mat.scale_max = 4.0
+
+	var grad: Gradient = Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.2, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.22, 0.2, 0.2, 0.0),
+		Color(0.14, 0.14, 0.16, 0.75),
+		Color(0.05, 0.05, 0.07, 0.0)
+	])
+	var grad_tex: GradientTexture1D = GradientTexture1D.new()
+	grad_tex.gradient = grad
+	proc_mat.color_ramp = grad_tex
+	smoke.process_material = proc_mat
+
+	var smoke_mesh: SphereMesh = SphereMesh.new()
+	smoke_mesh.radius = 0.85
+	smoke_mesh.height = 1.7
+	smoke_mesh.radial_segments = 8
+	smoke_mesh.rings = 4
+	var smoke_mat: StandardMaterial3D = StandardMaterial3D.new()
+	smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smoke_mat.vertex_color_use_as_albedo = true
+	smoke_mesh.material = smoke_mat
+	smoke.draw_pass_1 = smoke_mesh
+
+	scene_root.add_child(smoke)
+	smoke.global_position = pos
+	smoke.emitting = true
+
+	var cleanup_tween: Tween = smoke.create_tween()
+	cleanup_tween.tween_interval(2.1)
+	cleanup_tween.tween_callback(smoke.queue_free)
+
+
+func _spawn_explosion_debris_streaks(pos: Vector3, scene_root: Node) -> void:
+	var debris: GPUParticles3D = GPUParticles3D.new()
+	debris.one_shot = true
+	debris.explosiveness = 1.0
+	debris.amount = 55
+	debris.lifetime = 0.85
+
+	var proc_mat: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	proc_mat.particle_flag_align_y = true
+	proc_mat.spread = 180.0
+	proc_mat.initial_velocity_min = 24.0
+	proc_mat.initial_velocity_max = 58.0
+	proc_mat.gravity = Vector3.ZERO
+	proc_mat.damping_min = 1.5
+	proc_mat.damping_max = 3.0
+	proc_mat.scale_min = 0.6
+	proc_mat.scale_max = 1.4
+
+	var grad: Gradient = Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	grad.colors = PackedColorArray([
+		Color(1.0, 0.95, 0.72, 1.0),
+		Color(1.0, 0.55, 0.15, 0.95),
+		Color(0.35, 0.08, 0.02, 0.0)
+	])
+	var grad_tex: GradientTexture1D = GradientTexture1D.new()
+	grad_tex.gradient = grad
+	proc_mat.color_ramp = grad_tex
+	debris.process_material = proc_mat
+
+	var streak_mesh: BoxMesh = BoxMesh.new()
+	streak_mesh.size = Vector3(0.08, 0.85, 0.08)
+	var streak_mat: StandardMaterial3D = StandardMaterial3D.new()
+	streak_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	streak_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	streak_mat.vertex_color_use_as_albedo = true
+	streak_mat.emission_enabled = true
+	streak_mat.emission = Color(1.0, 0.65, 0.18, 1.0)
+	streak_mat.emission_energy_multiplier = 6.5
+	streak_mesh.material = streak_mat
+	debris.draw_pass_1 = streak_mesh
+
+	scene_root.add_child(debris)
+	debris.global_position = pos
+	debris.emitting = true
+
+	var cleanup_tween: Tween = debris.create_tween()
+	cleanup_tween.tween_interval(1.1)
+	cleanup_tween.tween_callback(debris.queue_free)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -534,6 +864,22 @@ func _set_ship_visibility(visible_state: bool) -> void:
 		if _hit_flash_tween and _hit_flash_tween.is_valid():
 			_hit_flash_tween.kill()
 		_restore_hit_flash_materials()
+	if _shield_flare_tween and _shield_flare_tween.is_valid():
+		_shield_flare_tween.kill()
+	if _shield_material:
+		_shield_material.set_shader_parameter("hit_intensity", 0.0)
+	if shield_bubble:
+		shield_bubble.visible = false
+	if damage_smoke:
+		damage_smoke.emitting = false
+		if visible_state:
+			damage_smoke.restart()
+	if damage_sparks:
+		damage_sparks.emitting = false
+		if visible_state:
+			damage_sparks.restart()
+	if engine_trail and visible_state:
+		engine_trail.restart()
 	if visual_model:
 		visual_model.visible = visible_state
 	for child in get_children():
@@ -552,7 +898,18 @@ func _respawn_authoritative(attacker_peer_id: int) -> void:
 
 	current_hull = max_hull
 	current_shield = max_shield
+	_prev_replicated_hull = current_hull
+	_prev_replicated_shield = current_shield
 	is_dead = false
+	_shield_regen_timer = 0.0
+	_fire_timer = 0.0
+	_collision_damage_cooldown = 0.0
+	_angular_velocity = Vector3.ZERO
+	throttle_input = 0.0
+	strafe_input = Vector2.ZERO
+	rotation_input = Vector3.ZERO
+	is_boosting = false
+	fire_primary_input = false
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.randomize()

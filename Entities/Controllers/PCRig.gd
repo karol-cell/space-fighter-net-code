@@ -25,12 +25,20 @@ signal mouse_flight_mode_changed(enabled: bool)
 @export var fov_lerp_speed: float = 5.0
 @export var space_dust_particles: GPUParticles3D = null
 
+@export_group("Cockpit Impact Shake")
+@export var shake_shield_strength: float = 0.08
+@export var shake_hull_strength: float = 0.22
+@export var shake_decay: float = 10.0
+
 var _mouse_delta: Vector2 = Vector2.ZERO
 var _mouse_pitch: float = 0.0
 var _mouse_yaw: float = 0.0
+var _shake_intensity: float = 0.0
+var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	_shake_rng.randomize()
 	if start_mouse_captured or mouse_flight_enabled:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -43,6 +51,8 @@ func _ready() -> void:
 
 		if not multiplayer.has_multiplayer_peer() or peer_id == 1 or target_ship.is_multiplayer_authority():
 			target_ship.set_as_local_player(true)
+			if not target_ship.damage_taken.is_connected(_on_target_ship_damage_taken):
+				target_ship.damage_taken.connect(_on_target_ship_damage_taken)
 			var hud: FlightHUD = get_tree().current_scene.get_node_or_null("FlightHUD") as FlightHUD
 			if not hud:
 				hud = get_tree().current_scene.find_child("FlightHUD", true, false) as FlightHUD
@@ -53,6 +63,16 @@ func _ready() -> void:
 				hud.update_control_mode(mouse_flight_enabled)
 		else:
 			target_ship.set_as_local_player(false)
+
+
+func _on_target_ship_damage_taken(_is_shield_hit: bool, hull_hit: bool) -> void:
+	if not target_ship:
+		return
+	var is_local_auth: bool = not multiplayer.has_multiplayer_peer() or target_ship.is_multiplayer_authority()
+	if not is_local_auth:
+		return
+	var strength: float = shake_hull_strength if hull_hit else shake_shield_strength
+	_shake_intensity = maxf(_shake_intensity, strength)
 
 
 func _setup_space_dust() -> void:
@@ -137,16 +157,29 @@ func _physics_process(delta: float) -> void:
 
 	var is_local_auth: bool = not multiplayer.has_multiplayer_peer() or target_ship.is_multiplayer_authority()
 
-	# Cockpit Speed Feel: Dynamic FOV & local Space-Dust Streaks
+	# Cockpit Speed Feel: Dynamic FOV, Camera Impact Shake & local Space-Dust Streaks
 	if is_local_auth and cam and cam.current:
 		var max_speed: float = maxf(target_ship.max_forward_speed * target_ship.boost_multiplier, 1.0)
 		var speed_ratio: float = clampf(target_ship.velocity.length() / max_speed, 0.0, 1.0)
 		var target_fov: float = lerpf(base_fov, max_fov, speed_ratio)
 		cam.fov = lerpf(cam.fov, target_fov, clampf(fov_lerp_speed * delta, 0.0, 1.0))
 
+		if _shake_intensity > 0.001 and not target_ship.is_dead:
+			cam.h_offset = _shake_rng.randf_range(-_shake_intensity, _shake_intensity)
+			cam.v_offset = _shake_rng.randf_range(-_shake_intensity, _shake_intensity)
+			_shake_intensity = lerpf(_shake_intensity, 0.0, clampf(shake_decay * delta, 0.0, 1.0))
+		else:
+			_shake_intensity = 0.0
+			cam.h_offset = 0.0
+			cam.v_offset = 0.0
+
 		if space_dust_particles:
 			space_dust_particles.emitting = not target_ship.is_dead
 	else:
+		_shake_intensity = 0.0
+		if cam:
+			cam.h_offset = 0.0
+			cam.v_offset = 0.0
 		if space_dust_particles:
 			space_dust_particles.emitting = false
 
