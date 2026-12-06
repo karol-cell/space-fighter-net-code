@@ -1,18 +1,19 @@
 # ARCHITECTURE.md — Technical Map
 
-Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/MainMenu.tscn`. Autoload: `NetworkManager` (`res://Network/NetworkManager.gd`).
+Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/MainMenu.tscn`. Autoloads: `SettingsManager` (`res://Core/SettingsManager.gd`), `NetworkManager` (`res://Network/NetworkManager.gd`), and `SteamManager` (`res://Network/SteamManager.gd`).
 
 ## Architecture Invariants
 - **Doll-Controller Pattern:** `BaseShip` never reads `Input` directly. Controllers (`PCRig`, future `VRRig`) read devices and feed normalized control inputs (`throttle_input`, `strafe_input`, `rotation_input`, `is_boosting`, `fire_primary_input`) to `BaseShip`.
 - **Server Authority (Listen Server):** Host is peer ID `1`. The server runs authoritative ship physics, hitscan raycasts, damage (`apply_damage`), shield regeneration, and respawning, and replicates state to clients.
 - **Visual Overhaul (Phase 1):** ACES tonemapping, high-intensity Glow, and procedural nebula sky. Ships feature engine trails and lights. Controllers manage dynamic FOV and space-dust particles for speed feel.
+- **UI Controls:** `project.godot` binds `ui_accept` to Enter/Space/A, `ui_cancel` to Escape/B, and directional UI actions (0.2 deadzone) to arrows, D-pad, and left-stick axes (`device = -1` for all joypads). Escape and Start/Menu both invoke `pause_menu`.
 
 ---
 
 ## Folder Map
 
 ### `Core/`
-- *(Currently empty — reserved for global game states and shared utilities.)*
+- `Core/SettingsManager.gd`: Registered `SettingsManager` Autoload (`Node`, intentionally no `class_name` to avoid singleton shadowing). Loads/saves typed mouse, gamepad, FOV, and camera-shake settings to `user://settings.cfg`, initializes defaults if no file exists, and emits `settings_changed`; persistence errors are reported with `push_error`.
 
 ### `Assets/`
 - `Assets/Shaders/space_sky.gdshader`: Sparse procedural space sky with multi-scale stars and nebulas. Features uniforms for `star_threshold`, `star_frequency`, and `star_brightness` to allow tuning for high visual contrast.
@@ -48,14 +49,14 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 #### `Entities/Controllers/PCRig.gd`
 - **Class:** `class_name PCRig extends Node3D` (PC Input Controller)
-- **Responsibility:** Captures mouse (`Escape` toggles `MOUSE_MODE_CAPTURED` / `MOUSE_MODE_VISIBLE`, left click re-captures mouse), processes `_input(event)` for mouse motion + `project.godot` InputMap actions, and drives `target_ship`. Manages **Cockpit Speed Feel**: dynamic FOV interpolation and local space-dust `GPUParticles3D` streaks. Handles **Cockpit Impact Shake** (short randomized offsets on `Camera3D` when the target ship takes damage).
-- **Exports:** `target_ship: BaseShip`, `mouse_sensitivity: float` (default `0.005`), `invert_mouse_y: bool`, `start_mouse_captured: bool`, `mouse_flight_enabled: bool`, `base_fov`, `max_fov`, `fov_lerp_speed`, `shake_shield_strength`, `shake_hull_strength`, `shake_decay`.
+- **Responsibility:** Reads `project.godot` InputMap actions and captured mouse motion, drives `target_ship`, and applies persisted sensitivity, inversion, deadzone, expo, FOV, and camera-shake settings. Mouse steering is a spring-return virtual stick; left click re-captures the mouse and `M` toggles mouse flight. Manages dynamic FOV, local space-dust streaks, and cockpit impact shake.
+- **Exports:** `target_ship: BaseShip`, `mouse_sensitivity: float` (overridden by `SettingsManager`), `invert_mouse_y: bool`, `start_mouse_captured: bool`, `mouse_flight_enabled: bool`, `base_fov`, `max_fov`, `fov_lerp_speed`, `shake_shield_strength`, `shake_hull_strength`, `shake_decay`.
 - **Signals:** `mouse_flight_mode_changed(enabled: bool)`.
 - **Flight Modes:**
-  - **Keyboard/Gamepad:** Standard WASD / Flight Layout (Left Stick Y = Throttle, Left Stick X = Yaw, Right Stick Y = Inverted Pitch, Right Stick X = Roll).
-  - **Mouse Flight (Default `true`, Toggle `M`):** Mouse X/Y directly maps to Yaw/Pitch combined smoothly with keyboard/gamepad actions.
+  - **FPV Mode 2 Gamepad:** Left Stick Y = throttle, Left Stick X = yaw, Right Stick Y = pitch, and Right Stick X = roll. Axis sensitivity, deadzone, expo, and inversion come from `SettingsManager`.
+  - **Virtual Mouse Stick (Default `true`, Toggle `M`):** Captured mouse motion deflects a bounded virtual stick, with configurable deadzone, expo, and spring return; X maps to yaw or optional roll, and Y maps to pitch. Keyboard/gamepad input can be combined with mouse steering.
 - **Authority & Setup (`_ready`):** Sets `target_ship.owner_peer_id` and `target_ship.set_multiplayer_authority(peer_id)`, calls `target_ship.set_as_local_player(true)` for the local ship, connects to `damage_taken` for camera shake, and binds `FlightHUD`.
-- **Input Dispatch (`_physics_process`):** Sends normalized inputs via `target_ship._sync_input.rpc(...)` in multiplayer, or writes properties directly in single-player. Applies responsive smoothing to mouse pitch/yaw inputs and maintains captured mouse state.
+- **Input Dispatch (`_physics_process`):** Sends normalized inputs via `target_ship._sync_input.rpc(...)` in multiplayer, or writes properties directly in single-player. The `PauseOverlay` handles Escape/Start and releases/re-captures the mouse; single-player pauses the scene tree, while multiplayer suppresses local controls without pausing server authority. `PCRig` sends neutral controls and ignores input while the pause/settings menus are open.
 
 ### `Network/`
 
@@ -75,12 +76,25 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 #### `Scenes/TestArena.tscn`
 - **Root:** `TestArena` (`Node3D`).
-- **Contents:** Dark space `WorldEnvironment` (using sparse, high-contrast procedural sky shader), `DirectionalLight3D`, player `BaseShip`, `PCRig` (targeting `../BaseShip`), 18 static reference blocks/pillars/asteroids (with `StaticBody3D` + `CollisionShape3D` colliders), `FlightHUD` (`UI/FlightHUD.tscn`), and 3 static dummy `BaseShip` instances (`TargetDummy01`–`03`).
+- **Contents:** Dark space `WorldEnvironment` (using sparse, high-contrast procedural sky shader), `DirectionalLight3D`, player `BaseShip`, `PCRig` (targeting `../BaseShip`), 18 static reference blocks/pillars/asteroids (with `StaticBody3D` + `CollisionShape3D` colliders), `FlightHUD` (`UI/FlightHUD.tscn`), `PauseOverlay` (`UI/PauseOverlay.tscn`), and 3 static dummy `BaseShip` instances (`TargetDummy01`–`03`).
 
 ### `UI/`
-...
-[No changes to MainMenu.gd]
-...
+
+#### `UI/MainMenu.gd` & `UI/MainMenu.tscn`
+- **Class:** `class_name MainMenu extends Control`.
+- **Responsibility:** Provides Steam and local ENet host/join flows and opens the reusable settings panel. Network flow and connection status remain owned by `NetworkManager` and `SteamManager`.
+- **Navigation:** Establishes focus neighbors and a visible focus style for menu controls, focuses the local-host button on entry, and returns focus to `SettingsButton` when settings close.
+
+#### `UI/SettingsMenu.gd` & `UI/SettingsMenu.tscn`
+- **Class:** `class_name SettingsMenu extends Control`.
+- **Responsibility:** Edits mouse virtual-stick, FPV Mode 2 gamepad, base-FOV, and camera-shake preferences through `SettingsManager`; each setting is saved to `user://settings.cfg`, reset restores defaults, and B/Escape closes the panel and restores the previous focus owner.
+- **Signal:** `closed()`.
+- **Navigation:** All buttons, checkboxes, and sliders receive focus, explicit vertical neighbors, and a visible cyan focus style.
+
+#### `UI/PauseOverlay.gd` & `UI/PauseOverlay.tscn`
+- **Class:** `class_name PauseOverlay extends CanvasLayer`.
+- **Responsibility:** Handles Escape/Start to pause or resume, releases the mouse while paused, and offers Resume, Settings, and Return to Lobby actions. B/Escape backs out of settings or resumes. Returning to the lobby disconnects through `NetworkManager.disconnect_from_game()` (including Steam lobby leave), clears the multiplayer peer, unpauses, restores the visible mouse, and loads `MainMenu.tscn`.
+- **Navigation:** Focuses Resume on open and configures explicit button neighbors with a visible cyan focus style. Single-player pauses the scene tree; multiplayer only suppresses the local rig so server simulation continues.
 
 #### `UI/FlightHUD.gd` & `UI/FlightHUD.tscn`
 - **Class:** `class_name FlightHUD extends CanvasLayer` (Base: `CanvasLayer`)

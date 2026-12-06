@@ -5,6 +5,7 @@
 [ext_resource type="PackedScene" path="res://UI/FlightHUD.tscn" id="3_flighthud_scene"]
 [ext_resource type="Shader" path="res://Assets/Shaders/space_sky.gdshader" id="4_space_sky_shader"]
 [ext_resource type="PackedScene" path="res://Scenes/StationRing.tscn" id="5_station_ring_scene"]
+[ext_resource type="PackedScene" path="res://UI/PauseOverlay.tscn" id="6_pause_overlay"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_space_sky"]
 shader = ExtResource("4_space_sky_shader")
@@ -323,6 +324,9 @@ trim_color = Color(0.8, 0.15, 1, 1)
 transform = Transform3D(1, 0, 0, 0, 0.866025, -0.5, 0, 0.5, 0.866025, 0, 100, -700)
 
 [node name="FlightHUD" parent="." instance=ExtResource("3_flighthud_scene")]
+
+[node name="PauseOverlay" parent="." instance=ExtResource("6_pause_overlay") node_paths=PackedStringArray("flight_rig")]
+flight_rig = NodePath("../PCRig")
 
 [node name="TargetDummies" type="Node3D" parent="."]
 

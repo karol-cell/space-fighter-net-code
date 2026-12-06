@@ -19,14 +19,29 @@ This project uses **GodotSteam GDExtension**.
 
 ---
 
+### Gamepad Controls (FPV Mode 2)
+* **Left Stick:** Throttle (Up/Down) & Yaw (Left/Right)
+* **Right Stick:** Pitch (Up/Down) & Roll (Left/Right)
+* **Menus:** D-pad or Left Stick to navigate, **A** to select, **B** to go back, and **Start/Menu** to pause or resume.
+* Axis inversion, deadzone, sensitivity, and expo can be adjusted in **Settings** (Main Menu or `Esc` in-game).
+
+#### Troubleshooting: Gamepad Not Responding with Steam Running
+If Steam intercepts your controller as a mouse/keyboard while `GodotSteam` is active, disable **Steam Input** for the desktop and test app:
+1. **Desktop Layout:** Open `Steam → Settings → Controller → Desktop Layout → Edit` and turn **off** *Use Steam Input translation*.
+2. **Spacewar (AppID 480):** In your Steam Library, open `Spacewar → Properties → Controller` and set the override to **Disable Steam Input**.
+
+---
+
 ## Controls
 
-All `InputMap` actions use a `0.15` deadzone with dual **Keyboard + Mouse** and **Xbox Controller** bindings:
+Flight and combat `InputMap` actions use a `0.15` deadzone with dual **Keyboard + Mouse** and **Xbox Controller** bindings. UI directional actions use a `0.2` deadzone and apply to every connected joypad:
+
+The gamepad layout is **FPV Mode 2**: the left stick controls throttle and yaw; the right stick controls pitch and roll. Mouse flight uses a virtual stick: mouse motion deflects the stick, then it springs back toward center using the configured deadzone, response curve, and return rate.
 
 | Action / Function | Keyboard + Mouse | Xbox Controller |
 | :--- | :--- | :--- |
-| **Pitch Up / Down** | Mouse Y / `Up` & `Down` Arrows | Right Stick Y (Inverted: Down=Up) |
-| **Yaw Left / Right** | Mouse X / `Left` & `Right` Arrows | Left Stick X |
+| **Pitch Up / Down** | Virtual mouse Y / `Up` & `Down` Arrows | Right Stick Y |
+| **Yaw Left / Right** | Virtual mouse X / `Left` & `Right` Arrows | Left Stick X |
 | **Roll Left / Right** | `Q` / `E` | Right Stick X |
 | **Thrust Forward / Back** | `W` / `S` | Left Stick Y |
 | **Strafe Left / Right** | `A` / `D` | Left / Right Bumpers or D-Pad |
@@ -34,7 +49,12 @@ All `InputMap` actions use a `0.15` deadzone with dual **Keyboard + Mouse** and 
 | **Fire Primary** | `Left Mouse Button` | `RT` (Right Trigger) |
 | **Boost** | `Left Shift` | `LT` (Left Trigger) or `A` |
 | **Toggle Mouse Flight** | `M` | — |
-| **Toggle Mouse Capture** | `Escape` | — |
+| **Pause / release mouse** | `Escape` | `Start / Menu` |
+| **Menu select / back** | `Enter / Space` / `Escape` | `A` / `B` |
+| **Menu navigation** | Arrow keys | D-pad / Left Stick |
+| **Re-capture mouse** | Left click | — |
+
+Use **Settings** from the main menu or the in-game pause menu to adjust and persist steering, display, and camera-shake settings in `user://settings.cfg`. Select **Return to Lobby** in the pause menu to disconnect from the active ENet or Steam session and return to the main menu.
 
 ---
 
@@ -63,13 +83,13 @@ All `InputMap` actions use a `0.15` deadzone with dual **Keyboard + Mouse** and 
 ```text
 space-fighter-net-code/
 ├── Assets/                # Meshes, textures, materials, shaders, audio, VFX
-├── Core/                  # Match rules, game state, shared types/constants
+├── Core/                  # Shared settings manager and game-wide utilities
 ├── Entities/
 │   ├── Controllers/       # Input/AI/VR rigs (PCRig.gd)
 │   └── Ship/              # Ship doll scene & script (BaseShip.tscn, BaseShip.gd)
 ├── Network/               # SteamManager.gd & NetworkManager.gd
 ├── Scenes/                # Playable 3D arenas (TestArena.tscn)
-├── UI/                    # Menus and HUD (MainMenu.*, FlightHUD.*)
+├── UI/                    # Main menu, settings/pause overlays, and flight HUD
 ├── .clinerules            # Project architecture & coding rules
 ├── ARCHITECTURE.md        # Technical map of scripts, scenes, and RPCs
 ├── README.md              # Project overview and controls

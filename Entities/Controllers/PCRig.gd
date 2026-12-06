@@ -9,7 +9,7 @@ extends Node3D
 signal mouse_flight_mode_changed(enabled: bool)
 
 @export var target_ship: BaseShip = null
-@export var mouse_sensitivity: float = 0.005
+@export var mouse_sensitivity: float = 1.0
 @export var invert_mouse_y: bool = false
 @export var start_mouse_captured: bool = true
 @export var mouse_flight_enabled: bool = true:
@@ -30,15 +30,19 @@ signal mouse_flight_mode_changed(enabled: bool)
 @export var shake_hull_strength: float = 0.22
 @export var shake_decay: float = 10.0
 
-var _mouse_delta: Vector2 = Vector2.ZERO
-var _mouse_pitch: float = 0.0
-var _mouse_yaw: float = 0.0
+var _virtual_mouse_stick: Vector2 = Vector2.ZERO
 var _shake_intensity: float = 0.0
+var _camera_shake_scale: float = 1.0
+var _controls_paused: bool = false
 var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+const MOUSE_STICK_RADIUS: float = 180.0
 
 
 func _ready() -> void:
 	_shake_rng.randomize()
+	_apply_settings()
+	SettingsManager.settings_changed.connect(_apply_settings)
 	if start_mouse_captured or mouse_flight_enabled:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -72,7 +76,13 @@ func _on_target_ship_damage_taken(_is_shield_hit: bool, hull_hit: bool) -> void:
 	if not is_local_auth:
 		return
 	var strength: float = shake_hull_strength if hull_hit else shake_shield_strength
-	_shake_intensity = maxf(_shake_intensity, strength)
+	_shake_intensity = maxf(_shake_intensity, strength * _camera_shake_scale)
+
+
+func _apply_settings() -> void:
+	mouse_sensitivity = SettingsManager.mouse_sensitivity
+	base_fov = SettingsManager.base_fov
+	_camera_shake_scale = SettingsManager.camera_shake_scale
 
 
 func _setup_space_dust() -> void:
@@ -114,18 +124,20 @@ func set_mouse_flight_enabled(enabled: bool) -> void:
 	mouse_flight_enabled = enabled
 
 
+func set_controls_paused(paused: bool) -> void:
+	_controls_paused = paused
+	if paused:
+		_virtual_mouse_stick = Vector2.ZERO
+
+
 func _input(event: InputEvent) -> void:
+	if _controls_paused or _is_menu_open():
+		return
+
 	if event is InputEventKey:
 		var key_event: InputEventKey = event as InputEventKey
 		if key_event.pressed and not key_event.echo:
-			if key_event.keycode == KEY_ESCAPE:
-				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-					Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-				else:
-					Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-				get_viewport().set_input_as_handled()
-				return
-			elif key_event.keycode == KEY_M:
+			if key_event.keycode == KEY_M:
 				set_mouse_flight_enabled(not mouse_flight_enabled)
 				get_viewport().set_input_as_handled()
 				return
@@ -138,14 +150,13 @@ func _input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var motion_event: InputEventMouseMotion = event as InputEventMouseMotion
-		_mouse_delta += motion_event.relative
+		if mouse_flight_enabled:
+			_virtual_mouse_stick = (_virtual_mouse_stick + motion_event.relative).limit_length(MOUSE_STICK_RADIUS)
 
 
 func _physics_process(delta: float) -> void:
 	if target_ship == null:
-		_mouse_delta = Vector2.ZERO
-		_mouse_pitch = 0.0
-		_mouse_yaw = 0.0
+		_virtual_mouse_stick = Vector2.ZERO
 		if space_dust_particles:
 			space_dust_particles.emitting = false
 		return
@@ -183,35 +194,31 @@ func _physics_process(delta: float) -> void:
 		if space_dust_particles:
 			space_dust_particles.emitting = false
 
-	# No auto-capture here; re-capture is handled by click in _input() or by 'M' toggle.
-	# This allows the Escape key to function correctly without being immediately overridden.
+	# Mouse capture is released by the pause overlay and restored on resume.
+	if _controls_paused or _is_menu_open():
+		_dispatch_control_input(0.0, Vector2.ZERO, Vector3.ZERO, false, false)
+		return
 
-	var safe_delta: float = maxf(delta, 0.001)
-
-	if mouse_flight_enabled and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		var mouse_y_sign: float = -1.0 if invert_mouse_y else 1.0
-		var target_pitch: float = clampf((_mouse_delta.y * mouse_y_sign * mouse_sensitivity) / safe_delta, -1.0, 1.0)
-		var target_yaw: float = clampf((-_mouse_delta.x * mouse_sensitivity) / safe_delta, -1.0, 1.0)
-
-		# Fast smooth response when mouse moves, gentle decay when mouse stops
-		var blend_rate: float = 45.0 if _mouse_delta != Vector2.ZERO else 20.0
-		var lerp_weight: float = clampf(blend_rate * delta, 0.0, 1.0)
-		_mouse_pitch = lerpf(_mouse_pitch, target_pitch, lerp_weight)
-		_mouse_yaw = lerpf(_mouse_yaw, target_yaw, lerp_weight)
-	else:
-		_mouse_pitch = lerpf(_mouse_pitch, 0.0, clampf(20.0 * delta, 0.0, 1.0))
-		_mouse_yaw = lerpf(_mouse_yaw, 0.0, clampf(20.0 * delta, 0.0, 1.0))
-
-	_mouse_delta = Vector2.ZERO
-
-	if absf(_mouse_pitch) < 0.001:
-		_mouse_pitch = 0.0
-	if absf(_mouse_yaw) < 0.001:
-		_mouse_yaw = 0.0
+	var mouse_steering: Vector2 = _get_virtual_mouse_steering(delta)
+	var mouse_pitch_inverted: bool = invert_mouse_y != SettingsManager.invert_mouse_pitch
+	var mouse_pitch: float = mouse_steering.y * (-1.0 if mouse_pitch_inverted else 1.0)
+	var mouse_yaw: float = 0.0 if SettingsManager.mouse_x_as_roll else -mouse_steering.x
+	var mouse_roll: float = mouse_steering.x if SettingsManager.mouse_x_as_roll else 0.0
 
 	var action_pitch: float = Input.get_axis("pitch_down", "pitch_up")
 	var action_yaw: float = Input.get_axis("yaw_right", "yaw_left")
 	var action_roll: float = Input.get_axis("roll_left", "roll_right")
+	var gamepad_rotation: Vector3 = _get_gamepad_rotation_input()
+	var gamepad_active: bool = maxf(
+		maxf(absf(gamepad_rotation.x), absf(gamepad_rotation.y)),
+		absf(gamepad_rotation.z)
+	) > SettingsManager.gamepad_deadzone
+	if gamepad_active:
+		action_pitch = _shape_gamepad_axis(gamepad_rotation.x)
+		action_yaw = _shape_gamepad_axis(gamepad_rotation.y)
+		action_roll = _shape_gamepad_axis(gamepad_rotation.z)
+		if not SettingsManager.invert_gamepad_pitch:
+			action_pitch *= -1.0
 
 	var throttle: float = Input.get_axis("thrust_backward", "thrust_forward")
 	var strafe: Vector2 = Vector2(
@@ -219,15 +226,28 @@ func _physics_process(delta: float) -> void:
 		Input.get_axis("strafe_down", "strafe_up")
 	)
 	
-	# Combine keyboard/gamepad actions with smooth mouse input without overwriting
-	var final_pitch: float = clampf(action_pitch + _mouse_pitch, -1.0, 1.0)
-	var final_yaw: float = clampf(action_yaw + _mouse_yaw, -1.0, 1.0)
-	var final_roll: float = clampf(action_roll, -1.0, 1.0)
+	var final_pitch: float = clampf(action_pitch + mouse_pitch, -1.0, 1.0)
+	var final_yaw: float = clampf(action_yaw + mouse_yaw, -1.0, 1.0)
+	var final_roll: float = clampf(action_roll + mouse_roll, -1.0, 1.0)
+	if SettingsManager.invert_yaw:
+		final_yaw *= -1.0
+	if SettingsManager.invert_roll:
+		final_roll *= -1.0
 
 	var rotation: Vector3 = Vector3(final_pitch, final_yaw, final_roll)
 	var boosting: bool = Input.is_action_pressed("boost")
 	var fire: bool = Input.is_action_pressed("fire_primary")
 
+	_dispatch_control_input(throttle, strafe, rotation, boosting, fire)
+
+
+func _dispatch_control_input(
+	throttle: float,
+	strafe: Vector2,
+	rotation: Vector3,
+	boosting: bool,
+	fire: bool
+) -> void:
 	if multiplayer.has_multiplayer_peer():
 		target_ship._sync_input.rpc(throttle, strafe, rotation, boosting, fire)
 	else:
@@ -236,4 +256,64 @@ func _physics_process(delta: float) -> void:
 		target_ship.rotation_input = rotation
 		target_ship.is_boosting = boosting
 		target_ship.fire_primary_input = fire
+
+
+func _is_menu_open() -> bool:
+	var current_scene: Node = get_tree().current_scene
+	if current_scene == null:
+		return false
+	var pause_overlay: PauseOverlay = current_scene.find_child("PauseOverlay", true, false) as PauseOverlay
+	return pause_overlay != null and pause_overlay.is_menu_open()
+
+
+func _get_virtual_mouse_steering(delta: float) -> Vector2:
+	if not mouse_flight_enabled or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_virtual_mouse_stick = _virtual_mouse_stick.lerp(
+			Vector2.ZERO,
+			clampf(SettingsManager.mouse_spring_return * delta, 0.0, 1.0)
+		)
+		return Vector2.ZERO
+
+	var deadzone: float = minf(SettingsManager.mouse_deadzone, MOUSE_STICK_RADIUS - 1.0)
+	var distance: float = _virtual_mouse_stick.length()
+	var steering: Vector2 = Vector2.ZERO
+	if distance > deadzone:
+		var normalized_distance: float = clampf(
+			(distance - deadzone) / (MOUSE_STICK_RADIUS - deadzone),
+			0.0,
+			1.0
+		)
+		var strength: float = pow(normalized_distance, SettingsManager.mouse_expo) * mouse_sensitivity
+		steering = _virtual_mouse_stick.normalized() * clampf(strength, 0.0, 1.0)
+
+	var spring_weight: float = clampf(SettingsManager.mouse_spring_return * delta, 0.0, 1.0)
+	_virtual_mouse_stick = _virtual_mouse_stick.lerp(Vector2.ZERO, spring_weight)
+	return steering
+
+
+func _shape_gamepad_axis(value: float) -> float:
+	var magnitude: float = absf(value)
+	var deadzone: float = SettingsManager.gamepad_deadzone
+	if magnitude <= deadzone:
+		return 0.0
+	var normalized_value: float = clampf((magnitude - deadzone) / (1.0 - deadzone), 0.0, 1.0)
+	var shaped_value: float = pow(normalized_value, SettingsManager.gamepad_expo) * SettingsManager.gamepad_sensitivity
+	return signf(value) * clampf(shaped_value, 0.0, 1.0)
+
+
+func _get_gamepad_rotation_input() -> Vector3:
+	var strongest_input: Vector3 = Vector3.ZERO
+	var strongest_magnitude: float = 0.0
+	var connected_joypads: Array[int] = Input.get_connected_joypads()
+	for device_id: int in connected_joypads:
+		var rotation: Vector3 = Vector3(
+			Input.get_joy_axis(device_id, JOY_AXIS_RIGHT_Y),
+			-Input.get_joy_axis(device_id, JOY_AXIS_LEFT_X),
+			Input.get_joy_axis(device_id, JOY_AXIS_RIGHT_X)
+		)
+		var magnitude: float = rotation.length_squared()
+		if magnitude > strongest_magnitude:
+			strongest_input = rotation
+			strongest_magnitude = magnitude
+	return strongest_input
 

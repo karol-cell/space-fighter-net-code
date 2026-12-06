@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3 uid="uid://main_menu_scene"]
+[gd_scene load_steps=3 format=3 uid="uid://main_menu_scene"]
 
 [ext_resource type="Script" path="res://UI/MainMenu.gd" id="1_mainmenu"]
+[ext_resource type="PackedScene" path="res://UI/SettingsMenu.tscn" id="2_settings_menu"]
 
 [node name="MainMenu" type="Control"]
 layout_mode = 3
@@ -29,7 +30,7 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="PanelContainer" type="PanelContainer" parent="CenterContainer"]
-custom_minimum_size = Vector2(500, 520)
+custom_minimum_size = Vector2(500, 560)
 layout_mode = 2
 
 [node name="MarginContainer" type="MarginContainer" parent="CenterContainer/PanelContainer"]
@@ -139,6 +140,12 @@ custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
 text = "LOCAL JOIN"
 
+[node name="SettingsButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/VBoxContainer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+text = "SETTINGS"
+
 [node name="StatusLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/VBoxContainer"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -146,3 +153,5 @@ theme_override_colors/font_color = Color(0.7, 0.8, 0.9, 0.8)
 theme_override_font_sizes/font_size = 12
 text = "Ready."
 horizontal_alignment = 1
+
+[node name="SettingsMenu" parent="." instance=ExtResource("2_settings_menu")]

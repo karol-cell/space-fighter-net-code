@@ -15,11 +15,15 @@ extends Control
 @onready var lobby_list: ItemList = %LobbyList
 @onready var join_selected_button: Button = %JoinSelectedButton
 @onready var invite_button: Button = %InviteButton
+@onready var settings_button: Button = %SettingsButton
+@onready var settings_menu: SettingsMenu = $SettingsMenu
 
 
 func _ready() -> void:
 	host_local_button.pressed.connect(_on_host_local_pressed)
 	join_local_button.pressed.connect(_on_join_local_pressed)
+	settings_button.pressed.connect(_on_settings_pressed)
+	settings_menu.closed.connect(_on_settings_closed)
 
 	host_steam_button.pressed.connect(_on_host_steam_pressed)
 	refresh_steam_button.pressed.connect(_on_refresh_steam_pressed)
@@ -35,6 +39,82 @@ func _ready() -> void:
 		SteamManager.lobby_list_updated.connect(_on_steam_lobby_list_updated)
 		SteamManager.lobby_invite_accepted.connect(_on_steam_lobby_invite_accepted)
 		_update_steam_ui()
+
+	_configure_menu_focus()
+	host_local_button.grab_focus()
+
+
+func _configure_menu_focus() -> void:
+	var focusable_controls: Array[Control] = []
+	for node: Node in find_children("*", "Control", true, false):
+		var control: Control = node as Control
+		if not control.is_visible_in_tree():
+			continue
+		if (
+			control is Button
+			or control is CheckBox
+			or control is HSlider
+			or control is LineEdit
+			or control is ItemList
+		):
+			focusable_controls.append(control)
+
+	var focus_style: StyleBoxFlat = StyleBoxFlat.new()
+	focus_style.bg_color = Color(0.08, 0.25, 0.34, 0.8)
+	focus_style.border_color = Color(0.2, 0.85, 1.0, 1.0)
+	focus_style.set_border_width_all(2)
+	focus_style.set_corner_radius_all(4)
+
+	for index: int in range(focusable_controls.size()):
+		var control: Control = focusable_controls[index]
+		control.focus_mode = Control.FOCUS_ALL
+		control.focus_neighbor_top = control.get_path_to(
+			_get_vertical_focus_neighbor(index, -1, focusable_controls)
+		)
+		control.focus_neighbor_bottom = control.get_path_to(
+			_get_vertical_focus_neighbor(index, 1, focusable_controls)
+		)
+		_set_horizontal_focus_neighbors(index, focusable_controls)
+		control.add_theme_stylebox_override("focus", focus_style)
+
+
+func _get_vertical_focus_neighbor(
+	control_index: int,
+	direction: int,
+	controls: Array[Control]
+) -> Control:
+	var current: Control = controls[control_index]
+	var current_parent: Node = current.get_parent()
+	for offset: int in range(1, controls.size()):
+		var candidate_index: int = (
+			control_index + direction * offset + controls.size()
+		) % controls.size()
+		var candidate: Control = controls[candidate_index]
+		if current_parent is HBoxContainer and candidate.get_parent() == current_parent:
+			continue
+		return candidate
+	return current
+
+
+func _set_horizontal_focus_neighbors(control_index: int, controls: Array[Control]) -> void:
+	var current: Control = controls[control_index]
+	var current_parent: Node = current.get_parent()
+	if not (current_parent is HBoxContainer):
+		return
+
+	for offset: int in range(1, controls.size()):
+		var left_index: int = (control_index - offset + controls.size()) % controls.size()
+		var left: Control = controls[left_index]
+		if left.get_parent() == current_parent:
+			current.focus_neighbor_left = current.get_path_to(left)
+			break
+
+	for offset: int in range(1, controls.size()):
+		var right_index: int = (control_index + offset) % controls.size()
+		var right: Control = controls[right_index]
+		if right.get_parent() == current_parent:
+			current.focus_neighbor_right = current.get_path_to(right)
+			break
 
 
 func _update_steam_ui() -> void:
@@ -89,6 +169,14 @@ func _on_join_selected_pressed() -> void:
 
 func _on_invite_pressed() -> void:
 	SteamManager.activate_invite_dialog()
+
+
+func _on_settings_pressed() -> void:
+	settings_menu.open()
+
+
+func _on_settings_closed() -> void:
+	settings_button.grab_focus()
 
 
 func _on_steam_lobby_list_updated(lobbies: Array[Dictionary]) -> void:
