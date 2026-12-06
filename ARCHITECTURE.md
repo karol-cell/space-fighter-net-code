@@ -5,6 +5,7 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 ## Architecture Invariants
 - **Doll-Controller Pattern:** `BaseShip` never reads `Input` directly. Controllers (`PCRig`, future `VRRig`) read devices and feed normalized control inputs (`throttle_input`, `strafe_input`, `rotation_input`, `is_boosting`, `fire_primary_input`) to `BaseShip`.
 - **Server Authority (Listen Server):** Host is peer ID `1`. The server runs authoritative ship physics, hitscan raycasts, damage (`apply_damage`), shield regeneration, and respawning, and replicates state to clients.
+- **Visual Overhaul (Phase 1):** ACES tonemapping, high-intensity Glow, and procedural nebula sky. Ships feature engine trails and lights. Controllers manage dynamic FOV and space-dust particles for speed feel.
 
 ---
 
@@ -14,20 +15,20 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 - *(Currently empty — reserved for global game states and shared utilities.)*
 
 ### `Assets/`
-- *(Currently empty — reserved for 3D meshes, materials, audio, and VFX.)*
+- `Assets/Shaders/space_sky.gdshader`: Procedural space sky with nebulas and multi-scale stars.
 
 ### `Entities/Ship/`
 
 #### `Entities/Ship/BaseShip.gd`
 - **Class:** `class_name BaseShip extends CharacterBody3D` (The Doll)
-- **Responsibility:** 6DOF flight physics with inertia (`linear_drag`, `angular_drag`) and light strafe, physical ship/asteroid collisions with velocity deflection, regenerating shields + hull health, authoritative hitscan laser firing + tracer beams, hit marker feedback, hit impact/mesh flash visuals, 3D destruction explosion effects, and Deathmatch respawn lifecycle.
+- **Responsibility:** 6DOF flight physics with inertia (`linear_drag`, `angular_drag`) and light strafe, physical ship/asteroid collisions with velocity deflection, regenerating shields + hull health, authoritative hitscan laser firing + tracer beams, hit marker feedback, hit impact/mesh flash visuals, 3D destruction explosion effects, and Deathmatch respawn lifecycle. Includes Engine VFX (trails/lights) driven by speed and throttle.
 - **Signals:** `health_changed(hull, max_hull, shield, max_shield)`, `weapon_fired(hit_point, hit_success)`, `ship_destroyed(ship, attacker_peer_id)`.
 - **Public Interface & State:**
   - Inputs: `throttle_input: float`, `strafe_input: Vector2`, `rotation_input: Vector3`, `is_boosting: bool`, `fire_primary_input: bool`.
   - State: `current_hull: float`, `current_shield: float`, `is_dead: bool`, `owner_peer_id: int`.
   - Methods: `set_as_local_player(is_local: bool) -> void`, `apply_damage(amount: float, attacker_peer_id: int = 0, hit_pos: Vector3 = Vector3.INF) -> void`.
 - **Multiplayer & RPC Rules:**
-  - `_physics_process`: Runs physics/weapons and `_replicate_state.rpc(...)` when `is_multiplayer_authority()` is true (or locally in single-player). Also runs `_check_collisions()` for impact speed damage (>18 m/s) and velocity deflection.
+  - `_physics_process`: Runs physics/weapons and `_replicate_state.rpc(...)` when `is_multiplayer_authority()` is true (or locally in single-player). Also runs `_check_collisions()` for impact speed damage (>18 m/s) and velocity deflection. Updates engine VFX.
   - `@rpc("any_peer", "call_local", "unreliable_ordered") func _sync_input(...)`: Receives normalized controls.
   - `@rpc("authority", "call_remote", "unreliable") func _replicate_state(...)`: Replicates `global_transform`, `velocity`, `current_hull`, `current_shield`.
   - `@rpc("authority", "call_local", "reliable") func _spawn_tracer(start_pos, end_pos)`: Spawns fading tracer cylinders on all peers.
@@ -39,21 +40,21 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 #### `Entities/Ship/BaseShip.tscn`
 - **Root:** `BaseShip` (`CharacterBody3D`, `collision_layer = 2`, `collision_mask = 3`, script `BaseShip.gd`).
-- **Nodes:** `CollisionShape3D` (`CapsuleShape3D` for hull), `LeftWingCollider`, `RightWingCollider` (`BoxShape3D`), `VisualModel` (`Fuselage`, `NoseCone`, `Cockpit`, `LeftWing`, `RightWing`, `EngineThruster`, `LeftMuzzle`, `RightMuzzle`), `Camera3D` (`current = false` by default, at `(0, 0.5, -2.8)`).
+- **Nodes:** `CollisionShape3D` (`CapsuleShape3D` for hull), `LeftWingCollider`, `RightWingCollider` (`BoxShape3D`), `VisualModel` (`Fuselage`, `NoseCone`, `Cockpit`, `LeftWing`, `RightWing`, `EngineThruster`, `LeftMuzzle`, `RightMuzzle`, `EngineLight`, `EngineTrail`), `Camera3D` (`current = false` by default, at `(0, 0.5, -2.8)`).
 
 
 ### `Entities/Controllers/`
 
 #### `Entities/Controllers/PCRig.gd`
-- **Class:** `class_name PCRig extends Node` (PC Input Controller)
-- **Responsibility:** Captures mouse (`Escape` toggles `MOUSE_MODE_CAPTURED` / `MOUSE_MODE_VISIBLE`), reads `project.godot` InputMap actions + `InputEventMouseMotion`, and drives `target_ship`.
-- **Exports:** `target_ship: BaseShip`, `mouse_sensitivity: float`, `invert_mouse_y: bool`, `start_mouse_captured: bool`, `mouse_flight_enabled: bool` (defaults to `true`).
+- **Class:** `class_name PCRig extends Node3D` (PC Input Controller)
+- **Responsibility:** Captures mouse (`Escape` toggles `MOUSE_MODE_CAPTURED` / `MOUSE_MODE_VISIBLE`, left click re-captures mouse), processes `_input(event)` for mouse motion + `project.godot` InputMap actions, and drives `target_ship`. Manages **Cockpit Speed Feel**: dynamic FOV interpolation and local space-dust `GPUParticles3D` streaks.
+- **Exports:** `target_ship: BaseShip`, `mouse_sensitivity: float` (default `0.005`), `invert_mouse_y: bool`, `start_mouse_captured: bool`, `mouse_flight_enabled: bool`, `base_fov`, `max_fov`, `fov_lerp_speed`.
 - **Signals:** `mouse_flight_mode_changed(enabled: bool)`.
 - **Flight Modes:**
-- **Keyboard/Gamepad:** Standard WASD / Flight Layout (Left Stick Y = Throttle, Left Stick X = Yaw, Right Stick Y = Inverted Pitch, Right Stick X = Roll).
-- **Mouse Flight (Default `true`, Toggle `M`):** Mouse X/Y directly maps to Yaw/Pitch combined smoothly with keyboard/gamepad actions.
+  - **Keyboard/Gamepad:** Standard WASD / Flight Layout (Left Stick Y = Throttle, Left Stick X = Yaw, Right Stick Y = Inverted Pitch, Right Stick X = Roll).
+  - **Mouse Flight (Default `true`, Toggle `M`):** Mouse X/Y directly maps to Yaw/Pitch combined smoothly with keyboard/gamepad actions.
 - **Authority & Setup (`_ready`):** Sets `target_ship.owner_peer_id` and `target_ship.set_multiplayer_authority(peer_id)`, calls `target_ship.set_as_local_player(true)` for the local ship, and binds `FlightHUD`.
-- **Input Dispatch (`_physics_process`):** Sends normalized inputs via `target_ship._sync_input.rpc(...)` in multiplayer, or writes properties directly in single-player. Applies smoothing to mouse flight inputs and maintains captured mouse state.
+- **Input Dispatch (`_physics_process`):** Sends normalized inputs via `target_ship._sync_input.rpc(...)` in multiplayer, or writes properties directly in single-player. Applies responsive smoothing to mouse pitch/yaw inputs and maintains captured mouse state.
 
 ### `Network/`
 
@@ -78,5 +79,5 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 #### `UI/FlightHUD.gd` & `UI/FlightHUD.tscn`
 - **Class:** `class_name FlightHUD extends CanvasLayer` (Base: `CanvasLayer`)
-- **Responsibility:** Displays center crosshair, hitmarker flash (`_on_weapon_fired`), shield/hull progress bars, speed (`m/s`), boost state, control mode status (`CTRL: KEYBOARD` vs `CTRL: MOUSE FLIGHT`), and a top-right Deathmatch K/D scoreboard (`_on_scores_updated`).
-- **Key Methods:** `set_target_ship(ship: BaseShip) -> void`, `set_as_local_player(ship: BaseShip) -> void`, `update_control_mode(mouse_flight_enabled: bool) -> void`.
+- **Responsibility:** Displays center crosshair, hitmarker flash (`_on_weapon_fired`), shield/hull progress bars, speed (`m/s`), boost state, control mode status (`CTRL: KEYBOARD` vs `CTRL: MOUSE FLIGHT`), and a top-right Deathmatch K/D scoreboard (`_on_scores_updated`). Automatically sets `mouse_filter = MOUSE_FILTER_IGNORE` recursively on all its children to ensure they do not block flight input.
+- **Key Methods:** `set_target_ship(ship: BaseShip) -> void`, `set_as_local_player(ship: BaseShip) -> void`, `update_control_mode(mouse_flight_enabled: bool) -> void`, `_set_mouse_filter_recursive(node: Node) -> void`.

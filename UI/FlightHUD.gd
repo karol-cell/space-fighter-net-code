@@ -19,6 +19,7 @@ extends CanvasLayer
 
 
 func _ready() -> void:
+	_set_mouse_filter_recursive(self)
 	hitmarker.modulate.a = 0.0
 	NetworkManager.scores_updated.connect(_on_scores_updated)
 	_on_scores_updated(NetworkManager.player_scores)
@@ -31,6 +32,13 @@ func _ready() -> void:
 			var found_ship: BaseShip = root.get_node_or_null("BaseShip") as BaseShip
 			if found_ship:
 				set_target_ship(found_ship)
+
+
+func _set_mouse_filter_recursive(node: Node) -> void:
+	if node is Control:
+		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for child in node.get_children():
+		_set_mouse_filter_recursive(child)
 
 
 func set_as_local_player(ship: BaseShip) -> void:

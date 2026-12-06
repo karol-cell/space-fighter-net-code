@@ -55,6 +55,9 @@ var _original_material_overrides: Dictionary = {}
 @onready var camera_3d: Camera3D = $Camera3D
 @onready var collision_shape: CollisionShape3D = $CollisionShape3D
 @onready var visual_model: Node3D = $VisualModel
+@onready var engine_light: OmniLight3D = $VisualModel/EngineLight if has_node("VisualModel/EngineLight") else null
+@onready var engine_trail: GPUParticles3D = $VisualModel/EngineTrail if has_node("VisualModel/EngineTrail") else null
+@onready var engine_thruster: MeshInstance3D = $VisualModel/EngineThruster if has_node("VisualModel/EngineThruster") else null
 
 
 func _ready() -> void:
@@ -74,6 +77,7 @@ func set_as_local_player(is_local: bool) -> void:
 
 func _physics_process(delta: float) -> void:
 	if is_dead:
+		_update_engine_vfx(delta)
 		return
 
 	if multiplayer.has_multiplayer_peer():
@@ -95,6 +99,39 @@ func _physics_process(delta: float) -> void:
 		var pre_slide_velocity: Vector3 = velocity
 		move_and_slide()
 		_check_collisions(delta, pre_slide_velocity)
+
+	_update_engine_vfx(delta)
+
+
+func _update_engine_vfx(delta: float) -> void:
+	if is_dead or (visual_model and not visual_model.visible):
+		if engine_light:
+			engine_light.visible = false
+		if engine_trail:
+			engine_trail.emitting = false
+		return
+
+	var forward_speed: float = maxf(0.0, velocity.dot(-global_transform.basis.z))
+	var speed_ratio: float = clampf(forward_speed / max_forward_speed, 0.0, 1.5)
+	var throttle_val: float = maxf(0.0, throttle_input)
+	if is_boosting:
+		throttle_val = maxf(throttle_val, 1.0) * boost_multiplier
+
+	var activity: float = clampf(maxf(throttle_val, speed_ratio * 0.4), 0.15, 1.8)
+
+	if engine_light:
+		engine_light.visible = true
+		var target_energy: float = lerpf(0.6, 3.8, clampf(activity / 1.6, 0.0, 1.0))
+		engine_light.light_energy = lerpf(engine_light.light_energy, target_energy, clampf(10.0 * delta, 0.0, 1.0))
+
+	if engine_trail:
+		engine_trail.emitting = true
+		var trail_factor: float = clampf(activity / 1.6, 0.0, 1.0)
+		engine_trail.amount_ratio = clampf(lerpf(0.2, 1.0, trail_factor), 0.15, 1.0)
+		var proc_mat: ParticleProcessMaterial = engine_trail.process_material as ParticleProcessMaterial
+		if proc_mat:
+			proc_mat.initial_velocity_min = lerpf(10.0, 32.0, trail_factor)
+			proc_mat.initial_velocity_max = proc_mat.initial_velocity_min * 1.5
 
 
 func _check_collisions(delta: float, pre_slide_velocity: Vector3) -> void:

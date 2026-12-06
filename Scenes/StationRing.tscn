@@ -1,0 +1,191 @@
+[gd_scene format=3 uid="uid://station_ring_landmark"]
+
+[ext_resource type="Script" path="res://Scenes/StationRing.gd" id="1_station_ring"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ring_hull"]
+albedo_color = Color(0.24, 0.27, 0.32, 1)
+metallic = 0.7
+roughness = 0.35
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_trim_default"]
+albedo_color = Color(0.15, 0.85, 1, 1)
+emission_enabled = true
+emission = Color(0.15, 0.85, 1, 1)
+emission_energy_multiplier = 4.5
+
+[sub_resource type="BoxMesh" id="BoxMesh_beam"]
+material = SubResource("StandardMaterial3D_ring_hull")
+size = Vector3(16.2, 3, 4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_beam"]
+size = Vector3(16.2, 3, 4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_trim"]
+material = SubResource("StandardMaterial3D_trim_default")
+size = Vector3(15.4, 0.35, 0.45)
+
+[sub_resource type="BoxMesh" id="BoxMesh_pylon"]
+material = SubResource("StandardMaterial3D_ring_hull")
+size = Vector3(1.8, 6.5, 1.8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_pylon"]
+size = Vector3(1.8, 6.5, 1.8)
+
+[node name="StationRing" type="Node3D"]
+script = ExtResource("1_station_ring")
+
+[node name="Segments" type="Node3D" parent="."]
+
+[node name="Segment0" type="StaticBody3D" parent="Segments"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 20, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Segments/Segment0"]
+shape = SubResource("BoxShape3D_beam")
+
+[node name="BeamMesh" type="MeshInstance3D" parent="Segments/Segment0"]
+mesh = SubResource("BoxMesh_beam")
+
+[node name="TrimStrip0" type="MeshInstance3D" parent="Segments/Segment0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.35, 0)
+mesh = SubResource("BoxMesh_trim")
+
+[node name="Segment1" type="StaticBody3D" parent="Segments"]
+transform = Transform3D(0.707107, 0.707107, 0, -0.707107, 0.707107, 0, 0, 0, 1, 14.1421, 14.1421, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Segments/Segment1"]
+shape = SubResource("BoxShape3D_beam")
+
+[node name="BeamMesh" type="MeshInstance3D" parent="Segments/Segment1"]
+mesh = SubResource("BoxMesh_beam")
+
+[node name="TrimStrip1" type="MeshInstance3D" parent="Segments/Segment1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.35, 0)
+mesh = SubResource("BoxMesh_trim")
+
+[node name="Segment2" type="StaticBody3D" parent="Segments"]
+transform = Transform3D(0, 1, 0, -1, 0, 0, 0, 0, 1, 20, 0, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Segments/Segment2"]
+shape = SubResource("BoxShape3D_beam")
+
+[node name="BeamMesh" type="MeshInstance3D" parent="Segments/Segment2"]
+mesh = SubResource("BoxMesh_beam")
+
+[node name="TrimStrip2" type="MeshInstance3D" parent="Segments/Segment2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.35, 0)
+mesh = SubResource("BoxMesh_trim")
+
+[node name="Segment3" type="StaticBody3D" parent="Segments"]
+transform = Transform3D(-0.707107, 0.707107, 0, -0.707107, -0.707107, 0, 0, 0, 1, 14.1421, -14.1421, 0)
+collision_layer = 1
+
+
+[node name="Segment4" type="StaticBody3D" parent="Segments"]
+transform = Transform3D(-1, 0, 0, 0, -1, 0, 0, 0, 1, 0, -20, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Segments/Segment4"]
+shape = SubResource("BoxShape3D_beam")
+
+[node name="BeamMesh" type="MeshInstance3D" parent="Segments/Segment4"]
+mesh = SubResource("BoxMesh_beam")
+
+[node name="TrimStrip4" type="MeshInstance3D" parent="Segments/Segment4"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.35, 0)
+mesh = SubResource("BoxMesh_trim")
+
+[node name="Segment5" type="StaticBody3D" parent="Segments"]
+transform = Transform3D(-0.707107, -0.707107, 0, 0.707107, -0.707107, 0, 0, 0, 1, -14.1421, -14.1421, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Segments/Segment5"]
+shape = SubResource("BoxShape3D_beam")
+
+[node name="BeamMesh" type="MeshInstance3D" parent="Segments/Segment5"]
+mesh = SubResource("BoxMesh_beam")
+
+[node name="TrimStrip5" type="MeshInstance3D" parent="Segments/Segment5"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.35, 0)
+mesh = SubResource("BoxMesh_trim")
+
+[node name="Segment6" type="StaticBody3D" parent="Segments"]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, -20, 0, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Segments/Segment6"]
+shape = SubResource("BoxShape3D_beam")
+
+[node name="BeamMesh" type="MeshInstance3D" parent="Segments/Segment6"]
+mesh = SubResource("BoxMesh_beam")
+
+[node name="TrimStrip6" type="MeshInstance3D" parent="Segments/Segment6"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.35, 0)
+mesh = SubResource("BoxMesh_trim")
+
+[node name="Segment7" type="StaticBody3D" parent="Segments"]
+transform = Transform3D(0.707107, -0.707107, 0, 0.707107, 0.707107, 0, 0, 0, 1, -14.1421, 14.1421, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Segments/Segment7"]
+shape = SubResource("BoxShape3D_beam")
+
+[node name="BeamMesh" type="MeshInstance3D" parent="Segments/Segment7"]
+mesh = SubResource("BoxMesh_beam")
+
+[node name="TrimStrip7" type="MeshInstance3D" parent="Segments/Segment7"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.35, 0)
+mesh = SubResource("BoxMesh_trim")
+
+[node name="Pylons" type="Node3D" parent="."]
+
+[node name="PylonTop" type="StaticBody3D" parent="Pylons"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24.5, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Pylons/PylonTop"]
+shape = SubResource("BoxShape3D_pylon")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Pylons/PylonTop"]
+mesh = SubResource("BoxMesh_pylon")
+
+[node name="PylonBottom" type="StaticBody3D" parent="Pylons"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -24.5, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Pylons/PylonBottom"]
+shape = SubResource("BoxShape3D_pylon")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Pylons/PylonBottom"]
+mesh = SubResource("BoxMesh_pylon")
+
+[node name="PylonRight" type="StaticBody3D" parent="Pylons"]
+transform = Transform3D(0, 1, 0, -1, 0, 0, 0, 0, 1, 24.5, 0, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Pylons/PylonRight"]
+shape = SubResource("BoxShape3D_pylon")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Pylons/PylonRight"]
+mesh = SubResource("BoxMesh_pylon")
+
+[node name="PylonLeft" type="StaticBody3D" parent="Pylons"]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, -24.5, 0, 0)
+collision_layer = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Pylons/PylonLeft"]
+shape = SubResource("BoxShape3D_pylon")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Pylons/PylonLeft"]
+mesh = SubResource("BoxMesh_pylon")
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Segments/Segment3"]
+shape = SubResource("BoxShape3D_beam")
+
+[node name="BeamMesh" type="MeshInstance3D" parent="Segments/Segment3"]
+mesh = SubResource("BoxMesh_beam")
+
+[node name="TrimStrip3" type="MeshInstance3D" parent="Segments/Segment3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.35, 0)
+mesh = SubResource("BoxMesh_trim")

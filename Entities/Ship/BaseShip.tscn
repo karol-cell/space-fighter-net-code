@@ -43,16 +43,41 @@ material = SubResource("StandardMaterial3D_wing")
 size = Vector3(2.8, 0.14, 1.45)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_thruster"]
-albedo_color = Color(0.2, 0.85, 1.0, 1)
+albedo_color = Color(0.25, 0.88, 1, 1)
 emission_enabled = true
-emission = Color(0.15, 0.75, 1.0, 1)
-emission_energy_multiplier = 3.5
+emission = Color(0.18, 0.82, 1, 1)
+emission_energy_multiplier = 5.5
 
 [sub_resource type="CylinderMesh" id="CylinderMesh_thruster"]
 material = SubResource("StandardMaterial3D_thruster")
 top_radius = 0.42
 bottom_radius = 0.32
 height = 0.5
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_engine_trail"]
+direction = Vector3(0, 0, 1)
+spread = 6.0
+initial_velocity_min = 14.0
+initial_velocity_max = 28.0
+gravity = Vector3(0, 0, 0)
+scale_min = 0.25
+scale_max = 0.55
+color = Color(0.25, 0.88, 1, 0.85)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_trail_particle"]
+shading_mode = 0
+transparency = 1
+albedo_color = Color(0.25, 0.85, 1, 0.8)
+emission_enabled = true
+emission = Color(0.2, 0.8, 1, 1)
+emission_energy_multiplier = 4.0
+
+[sub_resource type="SphereMesh" id="SphereMesh_trail_particle"]
+material = SubResource("StandardMaterial3D_trail_particle")
+radius = 0.22
+height = 0.44
+radial_segments = 6
+rings = 3
 
 [node name="BaseShip" type="CharacterBody3D"]
 collision_layer = 2
@@ -95,6 +120,21 @@ mesh = SubResource("BoxMesh_wing")
 [node name="EngineThruster" type="MeshInstance3D" parent="VisualModel"]
 transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0, 0, 2.2)
 mesh = SubResource("CylinderMesh_thruster")
+
+[node name="EngineLight" type="OmniLight3D" parent="VisualModel"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2.5)
+light_color = Color(0.25, 0.85, 1, 1)
+light_energy = 2.0
+omni_range = 9.0
+omni_attenuation = 1.6
+
+[node name="EngineTrail" type="GPUParticles3D" parent="VisualModel"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2.3)
+amount = 140
+lifetime = 0.5
+local_coords = false
+process_material = SubResource("ParticleProcessMaterial_engine_trail")
+draw_pass_1 = SubResource("SphereMesh_trail_particle")
 
 [node name="Camera3D" type="Camera3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, -2.8)
