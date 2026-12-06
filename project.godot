@@ -17,6 +17,7 @@ config/icon="res://icon.svg"
 
 [autoload]
 
+SteamManager="*res://Network/SteamManager.gd"
 NetworkManager="*res://Network/NetworkManager.gd"
 
 [display]

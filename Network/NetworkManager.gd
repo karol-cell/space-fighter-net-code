@@ -1,6 +1,6 @@
 extends Node
 
-## Manages ENetMultiplayerPeer networking (Listen Server on port 7777 for Radmin VPN / Hamachi).
+## Manages dual multiplayer transports: Steam P2P (via SteamMultiplayerPeer) and local ENetListenServer.
 
 signal player_connected(peer_id: int)
 signal player_disconnected(peer_id: int)
@@ -12,8 +12,9 @@ signal scores_updated(scores: Dictionary)
 const DEFAULT_PORT: int = 7777
 const MAX_CLIENTS: int = 8
 
-var multiplayer_peer: ENetMultiplayerPeer = null
+var multiplayer_peer: MultiplayerPeer = null
 var player_scores: Dictionary = {}
+var player_names: Dictionary = {}
 
 
 func _ready() -> void:
@@ -23,35 +24,125 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 
+	if SteamManager:
+		SteamManager.lobby_created_success.connect(_on_steam_lobby_created)
+		SteamManager.lobby_joined_success.connect(_on_steam_lobby_joined)
+
+
+func get_local_player_name() -> String:
+	if SteamManager and SteamManager.is_steam_running and not SteamManager.steam_username.is_empty():
+		return SteamManager.steam_username
+	var pid: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+	return "Pilot_" + str(pid)
+
+
+func get_player_name(peer_id: int) -> String:
+	if player_names.has(peer_id):
+		return str(player_names[peer_id])
+	return "Pilot_" + str(peer_id)
+
+
+# --- Local ENet Methods ---
+
+func host_local_game(port: int = DEFAULT_PORT) -> Error:
+	return host_game(port)
+
+
+func join_local_game(ip: String = "127.0.0.1", port: int = DEFAULT_PORT) -> Error:
+	return join_game(ip, port)
+
 
 func host_game(port: int = DEFAULT_PORT) -> Error:
-	multiplayer_peer = ENetMultiplayerPeer.new()
-	var err: Error = multiplayer_peer.create_server(port, MAX_CLIENTS)
+	disconnect_from_game()
+
+	var enet_peer := ENetMultiplayerPeer.new()
+	var err: Error = enet_peer.create_server(port, MAX_CLIENTS)
 	if err != OK:
 		return err
 
+	multiplayer_peer = enet_peer
 	multiplayer.multiplayer_peer = multiplayer_peer
 	player_scores[1] = { "kills": 0, "deaths": 0 }
-	print("NetworkManager: Server created on port %d" % port)
+	player_names[1] = get_local_player_name()
+	print("NetworkManager: Local ENet server created on port %d" % port)
 	return OK
 
 
 func join_game(ip: String, port: int = DEFAULT_PORT) -> Error:
-	multiplayer_peer = ENetMultiplayerPeer.new()
-	var err: Error = multiplayer_peer.create_client(ip, port)
+	disconnect_from_game()
+
+
+# --- Steam P2P Methods ---
+
+func host_steam_lobby(max_players: int = MAX_CLIENTS) -> void:
+	disconnect_from_game()
+	if SteamManager:
+		SteamManager.create_lobby(max_players)
+
+
+func join_steam_lobby(lobby_id: int) -> void:
+	disconnect_from_game()
+	if SteamManager:
+		SteamManager.join_lobby(lobby_id)
+
+
+func _on_steam_lobby_created(lobby_id: int) -> void:
+	var steam_peer := SteamMultiplayerPeer.new()
+	var err: Error = steam_peer.create_host(0)
+	if err != OK:
+		print("NetworkManager: Failed to create Steam host peer (Error: %d)" % err)
+		server_connection_failed.emit()
+		return
+
+	multiplayer_peer = steam_peer
+	multiplayer.multiplayer_peer = multiplayer_peer
+	player_scores[1] = { "kills": 0, "deaths": 0 }
+	player_names[1] = get_local_player_name()
+	print("NetworkManager: Steam P2P host created for lobby %d" % lobby_id)
+	connection_succeeded.emit()
+
+
+func _on_steam_lobby_joined(lobby_id: int, host_steam_id: int) -> void:
+	if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		# Host already initialized peer in _on_steam_lobby_created
+		return
+
+	var steam_peer := SteamMultiplayerPeer.new()
+	var err: Error = steam_peer.create_client(host_steam_id, 0)
+	if err != OK:
+		print("NetworkManager: Failed to create Steam client peer to host %d (Error: %d)" % [host_steam_id, err])
+		server_connection_failed.emit()
+		return
+
+	multiplayer_peer = steam_peer
+	multiplayer.multiplayer_peer = multiplayer_peer
+	print("NetworkManager: Steam P2P client peer connecting to host SteamID %d in lobby %d" % [host_steam_id, lobby_id])
+
+
+# --- Common Networking & Scoreboard ---
+
+	var enet_peer := ENetMultiplayerPeer.new()
+	var err: Error = enet_peer.create_client(ip, port)
 	if err != OK:
 		return err
 
+	multiplayer_peer = enet_peer
 	multiplayer.multiplayer_peer = multiplayer_peer
-	print("NetworkManager: Joining server at %s:%d" % [ip, port])
+	print("NetworkManager: Joining local ENet server at %s:%d" % [ip, port])
 	return OK
 
 
 func disconnect_from_game() -> void:
+	if SteamManager and SteamManager.current_lobby_id != 0:
+		SteamManager.leave_lobby()
+
 	if multiplayer.multiplayer_peer:
 		multiplayer.multiplayer_peer.close()
 		multiplayer.multiplayer_peer = null
+
+	multiplayer_peer = null
 	player_scores.clear()
+	player_names.clear()
 	print("NetworkManager: Disconnected from game.")
 
 
@@ -81,6 +172,22 @@ func record_death(victim_id: int) -> void:
 	_broadcast_scores.rpc(player_scores)
 
 
+@rpc("any_peer", "call_local", "reliable")
+func _register_player_name(p_name: String) -> void:
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id == 0:
+		sender_id = multiplayer.get_unique_id()
+	player_names[sender_id] = p_name
+	if multiplayer.is_server():
+		_broadcast_names.rpc(player_names)
+
+
+@rpc("authority", "call_local", "reliable")
+func _broadcast_names(names: Dictionary) -> void:
+	player_names = names
+	scores_updated.emit(player_scores)
+
+
 @rpc("authority", "call_local", "reliable")
 func _broadcast_scores(scores: Dictionary) -> void:
 	player_scores = scores
@@ -92,19 +199,25 @@ func _on_peer_connected(id: int) -> void:
 	if multiplayer.is_server():
 		player_scores[id] = { "kills": 0, "deaths": 0 }
 		_broadcast_scores.rpc(player_scores)
+		_broadcast_names.rpc(player_names)
 	player_connected.emit(id)
 
 
 func _on_peer_disconnected(id: int) -> void:
 	print("NetworkManager: Peer disconnected: %d" % id)
-	if multiplayer.is_server() and player_scores.has(id):
-		player_scores.erase(id)
-		_broadcast_scores.rpc(player_scores)
+	if multiplayer.is_server():
+		if player_scores.has(id):
+			player_scores.erase(id)
+			_broadcast_scores.rpc(player_scores)
+		if player_names.has(id):
+			player_names.erase(id)
+			_broadcast_names.rpc(player_names)
 	player_disconnected.emit(id)
 
 
 func _on_connected_to_server() -> void:
 	print("NetworkManager: Successfully connected to server.")
+	_register_player_name.rpc_id(1, get_local_player_name())
 	connection_succeeded.emit()
 
 
