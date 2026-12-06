@@ -193,3 +193,20 @@ layout_mode = 2
 theme_override_colors/font_color = Color(0.6, 0.7, 0.8, 0.7)
 theme_override_font_sizes/font_size = 13
 text = "BOOST [READY]"
+
+[node name="TopRightContainer" type="MarginContainer" parent="."]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -260.0
+offset_top = 24.0
+offset_right = -24.0
+offset_bottom = 140.0
+grow_horizontal = 0
+
+[node name="ScoreboardLabel" type="Label" parent="TopRightContainer"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.8, 0.9, 1, 1)
+theme_override_font_sizes/font_size = 13
+text = "=== DEATHMATCH ==="
+horizontal_alignment = 2

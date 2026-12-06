@@ -2,7 +2,7 @@ class_name FlightHUD
 extends CanvasLayer
 
 ## Minimalist sci-fi flight HUD displaying crosshair, hitmarker, shield/hull bars,
-## speed, and boost status. Modularly connects to any target BaseShip.
+## speed, boost status, and top-right K/D scoreboard.
 
 @export var target_ship: BaseShip = null
 
@@ -14,19 +14,26 @@ extends CanvasLayer
 @onready var boost_label: Label = $MarginContainer/VBoxContainer/Info/BoostLabel
 @onready var crosshair: Control = $CrosshairCenter/Crosshair
 @onready var hitmarker: Control = $CrosshairCenter/Hitmarker
+@onready var scoreboard_label: Label = $TopRightContainer/ScoreboardLabel
 
 
 func _ready() -> void:
 	hitmarker.modulate.a = 0.0
+	NetworkManager.scores_updated.connect(_on_scores_updated)
+	_on_scores_updated(NetworkManager.player_scores)
+
 	if target_ship:
 		set_target_ship(target_ship)
 	else:
-		# Auto-find local ship in parent scene if not assigned
 		var root: Node = get_tree().current_scene
 		if root:
 			var found_ship: BaseShip = root.get_node_or_null("BaseShip") as BaseShip
 			if found_ship:
 				set_target_ship(found_ship)
+
+
+func set_as_local_player(ship: BaseShip) -> void:
+	set_target_ship(ship)
 
 
 func set_target_ship(ship: BaseShip) -> void:
@@ -42,7 +49,7 @@ func set_target_ship(ship: BaseShip) -> void:
 		_on_health_changed(target_ship.current_hull, target_ship.max_hull, target_ship.current_shield, target_ship.max_shield)
 
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if not target_ship or target_ship.is_queued_for_deletion():
 		return
 
@@ -72,3 +79,17 @@ func _on_weapon_fired(_hit_point: Vector3, hit_success: bool) -> void:
 		hitmarker.modulate.a = 1.0
 		var tween: Tween = create_tween()
 		tween.tween_property(hitmarker, "modulate:a", 0.0, 0.12)
+
+
+func _on_scores_updated(scores: Dictionary) -> void:
+	var text: String = "=== DEATHMATCH ==="
+	for peer_id in scores:
+		var stats: Dictionary = scores[peer_id]
+		var k: int = stats.get("kills", 0)
+		var d: int = stats.get("deaths", 0)
+		var player_name: String = NetworkManager.get_player_name(peer_id)
+		var label: String = "%s (%d)" % [player_name, peer_id]
+		if multiplayer.has_multiplayer_peer() and peer_id == multiplayer.get_unique_id():
+			label += " [YOU]"
+		text += "\n%s — K: %d | D: %d" % [label, k, d]
+	scoreboard_label.text = text
