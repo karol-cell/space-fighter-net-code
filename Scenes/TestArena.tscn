@@ -8,7 +8,9 @@
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_space_sky"]
 shader = ExtResource("4_space_sky_shader")
-shader_parameter/star_density = 1.05
+shader_parameter/star_threshold = 0.994
+shader_parameter/star_frequency = 0.8
+shader_parameter/star_brightness = 1.2
 
 [sub_resource type="Sky" id="Sky_space"]
 sky_material = SubResource("ShaderMaterial_space_sky")

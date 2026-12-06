@@ -15,7 +15,7 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 - *(Currently empty — reserved for global game states and shared utilities.)*
 
 ### `Assets/`
-- `Assets/Shaders/space_sky.gdshader`: Procedural space sky with nebulas and multi-scale stars.
+- `Assets/Shaders/space_sky.gdshader`: Sparse procedural space sky with multi-scale stars and nebulas. Features uniforms for `star_threshold`, `star_frequency`, and `star_brightness` to allow tuning for high visual contrast.
 
 ### `Entities/Ship/`
 
@@ -69,7 +69,7 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 #### `Scenes/TestArena.tscn`
 - **Root:** `TestArena` (`Node3D`).
-- **Contents:** Dark space `WorldEnvironment` (using ~30% reduced star density sky shader), `DirectionalLight3D`, player `BaseShip`, `PCRig` (targeting `../BaseShip`), 18 static reference blocks/pillars/asteroids (with `StaticBody3D` + `CollisionShape3D` colliders), `FlightHUD` (`UI/FlightHUD.tscn`), and 3 static dummy `BaseShip` instances (`TargetDummy01`–`03`).
+- **Contents:** Dark space `WorldEnvironment` (using sparse, high-contrast procedural sky shader), `DirectionalLight3D`, player `BaseShip`, `PCRig` (targeting `../BaseShip`), 18 static reference blocks/pillars/asteroids (with `StaticBody3D` + `CollisionShape3D` colliders), `FlightHUD` (`UI/FlightHUD.tscn`), and 3 static dummy `BaseShip` instances (`TargetDummy01`–`03`).
 
 ### `UI/`
 ...
