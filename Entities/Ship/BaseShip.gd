@@ -95,6 +95,17 @@ func _ready() -> void:
 	if selected_ship_index < 0:
 		selected_ship_index = clampi(SettingsManager.selected_ship_index, 0, 2)
 	_apply_ship_variant(selected_ship_index)
+	_configure_remote_ship_presentation()
+
+	if (
+		multiplayer.has_multiplayer_peer()
+		and get_parent() != null
+		and get_parent().name == "Ships"
+	):
+		print(
+			"[SteamNet] Spawned ship=%s authority=%d local_peer=%d"
+			% [name, get_multiplayer_authority(), multiplayer.get_unique_id()]
+		)
 
 	if shield_bubble:
 		var base_shield_mat: Material = shield_bubble.get_active_material(0)
@@ -105,6 +116,21 @@ func _ready() -> void:
 		shield_bubble.visible = false
 
 	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
+
+
+func _configure_remote_ship_presentation() -> void:
+	if not multiplayer.has_multiplayer_peer():
+		return
+	if owner_peer_id == multiplayer.get_unique_id():
+		return
+
+	cockpit_camera_3d.current = false
+	chase_camera_3d.current = false
+	var active_variant: Node3D = get_node_or_null(
+		"VisualModel/ShipVariant%d" % selected_ship_index
+	) as Node3D
+	if active_variant:
+		_restore_variant_render_visibility(active_variant)
 
 
 func set_selected_ship_index(index: int) -> void:

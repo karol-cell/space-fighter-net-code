@@ -2,6 +2,7 @@ class_name TestArena
 extends Node3D
 
 const BASE_SHIP_SCENE: PackedScene = preload("res://Entities/Ship/BaseShip.tscn")
+const SERVER_PEER_ID: int = 1
 
 @onready var ships_node: Node3D = $Ships
 @onready var flight_hud: FlightHUD = $FlightHUD
@@ -130,7 +131,7 @@ func _instantiate_ship(peer_id: int, ship_index: int) -> BaseShip:
 	var ship: BaseShip = BASE_SHIP_SCENE.instantiate() as BaseShip
 	ship.name = "Ship_%d" % peer_id
 	ship.owner_peer_id = peer_id
-	ship.set_multiplayer_authority(1)
+	ship.set_multiplayer_authority(SERVER_PEER_ID)
 	if multiplayer.has_multiplayer_peer():
 		var spawn_position: Vector3 = _get_spawn_position(peer_id)
 		ship.transform = Transform3D(
