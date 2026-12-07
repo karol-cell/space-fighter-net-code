@@ -97,9 +97,9 @@ func _get_vertical_focus_neighbor(
 ) -> Control:
 	var current: Control = controls[control_index]
 	var current_parent: Node = current.get_parent()
-	for offset: int in range(1, controls.size()):
+	for focus_offset: int in range(1, controls.size()):
 		var candidate_index: int = (
-			control_index + direction * offset + controls.size()
+			control_index + direction * focus_offset + controls.size()
 		) % controls.size()
 		var candidate: Control = controls[candidate_index]
 		if current_parent is HBoxContainer and candidate.get_parent() == current_parent:
@@ -114,15 +114,15 @@ func _set_horizontal_focus_neighbors(control_index: int, controls: Array[Control
 	if not (current_parent is HBoxContainer):
 		return
 
-	for offset: int in range(1, controls.size()):
-		var left_index: int = (control_index - offset + controls.size()) % controls.size()
+	for focus_offset: int in range(1, controls.size()):
+		var left_index: int = (control_index - focus_offset + controls.size()) % controls.size()
 		var left: Control = controls[left_index]
 		if left.get_parent() == current_parent:
 			current.focus_neighbor_left = current.get_path_to(left)
 			break
 
-	for offset: int in range(1, controls.size()):
-		var right_index: int = (control_index + offset) % controls.size()
+	for focus_offset: int in range(1, controls.size()):
+		var right_index: int = (control_index + focus_offset) % controls.size()
 		var right: Control = controls[right_index]
 		if right.get_parent() == current_parent:
 			current.focus_neighbor_right = current.get_path_to(right)

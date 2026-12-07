@@ -6,6 +6,20 @@ extends CanvasLayer
 
 @export var target_ship: BaseShip = null
 
+var _damage_vignette_tween: Tween = null
+var _gate_feedback_tween: Tween = null
+var _waypoint_root: Control = null
+var _waypoint_diamond: Line2D = null
+var _waypoint_arrow: Polygon2D = null
+var _waypoint_info_label: Label = null
+var _waypoint_progress_label: Label = null
+var _waypoint_callout_label: Label = null
+var _waypoint_audio: AudioStreamPlayer = null
+var _race_target_position: Vector3 = Vector3.ZERO
+var _race_target_progress: String = ""
+var _has_race_target: bool = false
+var _waypoint_callout_remaining: float = 0.0
+
 @onready var shield_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/ShieldBar
 @onready var hull_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/HullBar
 @onready var shield_label: Label = $MarginContainer/VBoxContainer/Bars/ShieldBar/ShieldLabel
@@ -17,14 +31,14 @@ extends CanvasLayer
 @onready var hitmarker: Control = $CrosshairCenter/Hitmarker
 @onready var scoreboard_label: Label = $TopRightContainer/ScoreboardLabel
 @onready var damage_vignette: ColorRect = $DamageVignette if has_node("DamageVignette") else null
-@onready var gate_feedback_label: Label = $GateFeedbackLabel if has_node("GateFeedbackLabel") else null
-
-var _damage_vignette_tween: Tween = null
-var _gate_feedback_tween: Tween = null
+@onready var gate_feedback_label: Label = (
+	$GateFeedbackLabel if has_node("GateFeedbackLabel") else null
+)
 
 
 func _ready() -> void:
 	_set_mouse_filter_recursive(self)
+	_create_waypoint_tracker()
 	hitmarker.modulate.a = 0.0
 	NetworkManager.scores_updated.connect(_on_scores_updated)
 	_on_scores_updated(NetworkManager.player_scores)
@@ -63,7 +77,12 @@ func set_target_ship(ship: BaseShip) -> void:
 		target_ship.health_changed.connect(_on_health_changed)
 		target_ship.weapon_fired.connect(_on_weapon_fired)
 		target_ship.damage_taken.connect(_on_damage_taken)
-		_on_health_changed(target_ship.current_hull, target_ship.max_hull, target_ship.current_shield, target_ship.max_shield)
+		_on_health_changed(
+			target_ship.current_hull,
+			target_ship.max_hull,
+			target_ship.current_shield,
+			target_ship.max_shield
+		)
 
 
 func _on_damage_taken(is_shield_hit: bool, hull_hit: bool) -> void:
@@ -115,6 +134,181 @@ func show_gate_feedback(message: String, color: Color) -> void:
 	_gate_feedback_tween.tween_property(gate_feedback_label, "modulate:a", 0.0, 0.35)
 
 
+func set_race_target(world_target: Vector3, progress_text: String, callout_text: String) -> void:
+	_race_target_position = world_target
+	_race_target_progress = progress_text
+	_has_race_target = true
+	_waypoint_callout_remaining = 3.5
+	if is_instance_valid(_waypoint_callout_label):
+		_waypoint_callout_label.text = callout_text
+		_waypoint_callout_label.visible = true
+	_play_waypoint_confirmation()
+
+
+func update_race_target_position(world_target: Vector3) -> void:
+	_race_target_position = world_target
+
+
+func _create_waypoint_tracker() -> void:
+	_waypoint_root = Control.new()
+	_waypoint_root.name = "RaceWaypointTracker"
+	_waypoint_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_waypoint_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_waypoint_root)
+
+	_waypoint_diamond = Line2D.new()
+	_waypoint_diamond.name = "TargetDiamond"
+	_waypoint_diamond.points = PackedVector2Array([
+		Vector2(0.0, -18.0),
+		Vector2(18.0, 0.0),
+		Vector2(0.0, 18.0),
+		Vector2(-18.0, 0.0),
+		Vector2(0.0, -18.0)
+	])
+	_waypoint_diamond.width = 2.5
+	_waypoint_diamond.default_color = Color(1.0, 0.82, 0.2, 0.96)
+	_waypoint_diamond.antialiased = true
+	_waypoint_diamond.visible = false
+	_waypoint_root.add_child(_waypoint_diamond)
+
+	_waypoint_arrow = Polygon2D.new()
+	_waypoint_arrow.name = "TargetDirectionArrow"
+	_waypoint_arrow.polygon = PackedVector2Array([
+		Vector2(16.0, 0.0),
+		Vector2(-9.0, -9.0),
+		Vector2(-5.0, 0.0),
+		Vector2(-9.0, 9.0)
+	])
+	_waypoint_arrow.color = Color(1.0, 0.78, 0.18, 0.98)
+	_waypoint_arrow.visible = false
+	_waypoint_root.add_child(_waypoint_arrow)
+
+	_waypoint_info_label = Label.new()
+	_waypoint_info_label.name = "TargetDistanceLabel"
+	_waypoint_info_label.add_theme_color_override("font_color", Color(1.0, 0.91, 0.62))
+	_waypoint_info_label.add_theme_font_size_override("font_size", 17)
+	_waypoint_info_label.visible = false
+	_waypoint_root.add_child(_waypoint_info_label)
+
+	_waypoint_progress_label = Label.new()
+	_waypoint_progress_label.name = "TargetProgressLabel"
+	_waypoint_progress_label.add_theme_color_override("font_color", Color(0.82, 0.92, 1.0))
+	_waypoint_progress_label.add_theme_font_size_override("font_size", 14)
+	_waypoint_progress_label.visible = false
+	_waypoint_root.add_child(_waypoint_progress_label)
+
+	_waypoint_callout_label = Label.new()
+	_waypoint_callout_label.name = "TargetCallout"
+	_waypoint_callout_label.anchor_left = 0.5
+	_waypoint_callout_label.anchor_right = 0.5
+	_waypoint_callout_label.offset_left = -240.0
+	_waypoint_callout_label.offset_right = 240.0
+	_waypoint_callout_label.offset_top = 150.0
+	_waypoint_callout_label.offset_bottom = 190.0
+	_waypoint_callout_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_waypoint_callout_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.2))
+	_waypoint_callout_label.add_theme_font_size_override("font_size", 28)
+	_waypoint_callout_label.visible = false
+	_waypoint_root.add_child(_waypoint_callout_label)
+
+	_waypoint_audio = AudioStreamPlayer.new()
+	_waypoint_audio.name = "WaypointConfirmation"
+	_waypoint_audio.stream = _create_waypoint_audio_stream()
+	_waypoint_audio.volume_db = -6.0
+	add_child(_waypoint_audio)
+	_set_mouse_filter_recursive(_waypoint_root)
+
+
+func _create_waypoint_audio_stream() -> AudioStreamWAV:
+	var audio_stream: AudioStreamWAV = AudioStreamWAV.new()
+	audio_stream.format = AudioStreamWAV.FORMAT_16_BITS
+	audio_stream.mix_rate = 22050
+	audio_stream.stereo = false
+	var sample_count: int = 3308
+	var sample_data: PackedByteArray = PackedByteArray()
+	sample_data.resize(sample_count * 2)
+	for sample_index: int in range(sample_count):
+		var elapsed: float = float(sample_index) / float(audio_stream.mix_rate)
+		var envelope: float = 1.0 - float(sample_index) / float(sample_count)
+		var sample_value: int = roundi(sin(TAU * 980.0 * elapsed) * envelope * 19000.0)
+		sample_data.encode_s16(sample_index * 2, sample_value)
+	audio_stream.data = sample_data
+	return audio_stream
+
+
+func _play_waypoint_confirmation() -> void:
+	if not is_instance_valid(_waypoint_audio):
+		return
+	_waypoint_audio.stop()
+	_waypoint_audio.play()
+
+
+func _update_waypoint_tracker(delta: float) -> void:
+	if not _has_race_target or not is_instance_valid(target_ship):
+		return
+	var active_camera: Camera3D = get_viewport().get_camera_3d()
+	if active_camera == null:
+		return
+	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
+	var target_offset: Vector3 = _race_target_position - target_ship.global_position
+	var target_distance: float = target_offset.length()
+	var projected_screen_point: Vector2 = active_camera.unproject_position(_race_target_position)
+	var view_bounds: Rect2 = Rect2(
+		Vector2(24.0, 24.0),
+		viewport_size - Vector2(48.0, 48.0)
+	)
+	var target_is_visible: bool = (
+		not active_camera.is_position_behind(_race_target_position)
+		and view_bounds.has_point(projected_screen_point)
+	)
+
+	_waypoint_diamond.visible = target_is_visible
+	_waypoint_info_label.visible = target_is_visible
+	_waypoint_progress_label.visible = target_is_visible
+	_waypoint_arrow.visible = not target_is_visible
+	if target_is_visible:
+		_waypoint_diamond.position = projected_screen_point
+		_waypoint_info_label.position = projected_screen_point + Vector2(26.0, -28.0)
+		_waypoint_info_label.text = "%0.0f m" % target_distance
+		_waypoint_progress_label.position = projected_screen_point + Vector2(26.0, -7.0)
+		_waypoint_progress_label.text = _race_target_progress
+	else:
+		var camera_direction: Vector3 = (
+			active_camera.global_transform.basis.inverse() * target_offset
+		)
+		var screen_direction: Vector2 = Vector2(camera_direction.x, -camera_direction.y)
+		if screen_direction.length_squared() < 0.0001:
+			screen_direction = Vector2.DOWN
+		screen_direction = screen_direction.normalized()
+		var border_center: Vector2 = viewport_size * 0.5
+		var horizontal_limit: float = maxf(1.0, border_center.x - 34.0)
+		var vertical_limit: float = maxf(1.0, border_center.y - 34.0)
+		var horizontal_scale: float = (
+			horizontal_limit / absf(screen_direction.x)
+			if absf(screen_direction.x) > 0.0001
+			else INF
+		)
+		var vertical_scale: float = (
+			vertical_limit / absf(screen_direction.y)
+			if absf(screen_direction.y) > 0.0001
+			else INF
+		)
+		_waypoint_arrow.position = border_center + screen_direction * minf(
+			horizontal_scale,
+			vertical_scale
+		)
+		_waypoint_arrow.rotation = screen_direction.angle()
+
+	if _waypoint_callout_remaining > 0.0:
+		_waypoint_callout_remaining = maxf(0.0, _waypoint_callout_remaining - delta)
+		var pulse: float = 0.84 + 0.16 * absf(sin(Time.get_ticks_msec() * 0.012))
+		_waypoint_callout_label.modulate.a = pulse
+		_waypoint_callout_label.scale = Vector2.ONE * (0.96 + pulse * 0.04)
+		_waypoint_callout_label.visible = true
+	else:
+		_waypoint_callout_label.visible = false
+
+
 func _process(_delta: float) -> void:
 	if not target_ship or target_ship.is_queued_for_deletion():
 		return
@@ -130,12 +324,13 @@ func _process(_delta: float) -> void:
 		else:
 			boost_label.text = "BOOST [READY]"
 			boost_label.modulate = Color(0.6, 0.7, 0.8, 0.7)
+	_update_waypoint_tracker(_delta)
 
 
 func _on_health_changed(hull: float, max_h: float, shield: float, max_s: float) -> void:
 	if not is_instance_valid(shield_progress) or not is_instance_valid(hull_progress):
 		return
-		
+
 	shield_progress.max_value = max_s
 	shield_progress.value = shield
 	if is_instance_valid(shield_label):
@@ -157,7 +352,7 @@ func _on_weapon_fired(_hit_point: Vector3, hit_success: bool) -> void:
 func _on_scores_updated(scores: Dictionary) -> void:
 	if not is_instance_valid(scoreboard_label):
 		return
-		
+
 	var text: String = "=== DEATHMATCH ==="
 	for peer_id in scores:
 		var stats: Dictionary = scores[peer_id]

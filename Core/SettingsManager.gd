@@ -4,6 +4,8 @@ extends Node
 
 signal settings_changed
 
+enum GameMode { TEST_ENVIRONMENT, RACE }
+
 const SAVE_PATH: String = "user://settings.cfg"
 
 const DEFAULT_INVERT_MOUSE_PITCH: bool = false
@@ -40,6 +42,7 @@ var gamepad_expo: float = DEFAULT_GAMEPAD_EXPO
 
 var base_fov: float = DEFAULT_BASE_FOV
 var camera_shake_scale: float = DEFAULT_CAMERA_SHAKE_SCALE
+var selected_game_mode: GameMode = GameMode.RACE
 var selected_ship_index: int = 0:
 	set(value):
 		selected_ship_index = clampi(value, 0, 2)
@@ -67,6 +70,7 @@ func reset_to_defaults() -> void:
 
 	base_fov = DEFAULT_BASE_FOV
 	camera_shake_scale = DEFAULT_CAMERA_SHAKE_SCALE
+	selected_game_mode = GameMode.RACE
 	selected_ship_index = 0
 
 	save_settings()
@@ -94,7 +98,7 @@ func load_settings() -> void:
 	mouse_spring_return = _read_float(config, "controls", "mouse_spring_return", DEFAULT_MOUSE_SPRING_RETURN, 0.1, 10.0)
 
 	gamepad_sensitivity = _read_float(config, "controls", "gamepad_sensitivity", DEFAULT_GAMEPAD_SENSITIVITY, 0.1, 3.0)
-	gamepad_deadzone = _read_float(config, "controls", "gamepad_deadzone", DEFAULT_GAMEPAD_DEADZONE, 0.0, 0.5)
+	gamepad_deadzone = _read_float(config, "controls", "gamepad_deadzone", DEFAULT_GAMEPAD_DEADZONE, 0.01, 0.5)
 	gamepad_expo = _read_float(config, "controls", "gamepad_expo", DEFAULT_GAMEPAD_EXPO, 0.5, 3.0)
 
 	base_fov = _read_float(config, "display", "base_fov", DEFAULT_BASE_FOV, 60.0, 110.0)

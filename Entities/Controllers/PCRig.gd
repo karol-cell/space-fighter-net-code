@@ -41,6 +41,9 @@ const MOUSE_STICK_RADIUS: float = 180.0
 
 func _ready() -> void:
 	_shake_rng.randomize()
+	var connected_joypads: Array[int] = Input.get_connected_joypads()
+	if not connected_joypads.is_empty():
+		print("[PCRig] Detected joypad(s): %s" % connected_joypads)
 	_apply_settings()
 	SettingsManager.settings_changed.connect(_apply_settings)
 	if start_mouse_captured or mouse_flight_enabled:
@@ -229,51 +232,67 @@ func _physics_process(delta: float) -> void:
 	var action_yaw: float = Input.get_axis("yaw_right", "yaw_left")
 	var action_roll: float = Input.get_axis("roll_left", "roll_right")
 	var gamepad_rotation: Vector3 = _get_gamepad_rotation_input()
-	var gamepad_active: bool = maxf(
-		maxf(absf(gamepad_rotation.x), absf(gamepad_rotation.y)),
-		absf(gamepad_rotation.z)
-	) > SettingsManager.gamepad_deadzone
-	if gamepad_active:
-		action_pitch = _shape_gamepad_axis(gamepad_rotation.x)
-		action_yaw = _shape_gamepad_axis(gamepad_rotation.y)
-		action_roll = _shape_gamepad_axis(gamepad_rotation.z)
-		if not SettingsManager.invert_gamepad_pitch:
+	var gamepad_pitch: float = _shape_gamepad_axis(gamepad_rotation.x)
+	var gamepad_yaw: float = _shape_gamepad_axis(gamepad_rotation.y)
+	var gamepad_roll: float = _shape_gamepad_axis(gamepad_rotation.z)
+	if absf(gamepad_rotation.x) > 0.001:
+		action_pitch = gamepad_pitch
+		if SettingsManager.invert_gamepad_pitch:
 			action_pitch *= -1.0
+	if absf(gamepad_rotation.y) > 0.001:
+		action_yaw = gamepad_yaw
+	if absf(gamepad_rotation.z) > 0.001:
+		action_roll = gamepad_roll
 
 	var throttle: float = Input.get_axis("thrust_backward", "thrust_forward")
+	var gamepad_throttle: float = -_get_strongest_gamepad_axis(JOY_AXIS_LEFT_Y)
+	if absf(gamepad_throttle) > 0.001:
+		throttle = _shape_gamepad_axis(gamepad_throttle)
 	var strafe: Vector2 = Vector2(
 		Input.get_axis("strafe_left", "strafe_right"),
 		Input.get_axis("strafe_down", "strafe_up")
 	)
-	
-	var final_pitch: float = clampf(action_pitch + mouse_pitch, -1.0, 1.0)
-	var final_yaw: float = clampf(action_yaw + mouse_yaw, -1.0, 1.0)
-	var final_roll: float = clampf(action_roll + mouse_roll, -1.0, 1.0)
+
+	var final_pitch: float = clampf(
+		action_pitch + (0.0 if absf(gamepad_pitch) > 0.0 else mouse_pitch),
+		-1.0,
+		1.0
+	)
+	var final_yaw: float = clampf(
+		action_yaw + (0.0 if absf(gamepad_yaw) > 0.0 else mouse_yaw),
+		-1.0,
+		1.0
+	)
+	var final_roll: float = clampf(
+		action_roll + (0.0 if absf(gamepad_roll) > 0.0 else mouse_roll),
+		-1.0,
+		1.0
+	)
 	if SettingsManager.invert_yaw:
 		final_yaw *= -1.0
 	if SettingsManager.invert_roll:
 		final_roll *= -1.0
 
-	var rotation: Vector3 = Vector3(final_pitch, final_yaw, final_roll)
-	var boosting: bool = Input.is_action_pressed("boost")
+	var rotation_input: Vector3 = Vector3(final_pitch, final_yaw, final_roll)
+	var boosting: bool = Input.is_action_pressed("boost") or _is_gamepad_boost_pressed()
 	var fire: bool = Input.is_action_pressed("fire_primary")
 
-	_dispatch_control_input(throttle, strafe, rotation, boosting, fire)
+	_dispatch_control_input(throttle, strafe, rotation_input, boosting, fire)
 
 
 func _dispatch_control_input(
 	throttle: float,
 	strafe: Vector2,
-	rotation: Vector3,
+	rotation_input: Vector3,
 	boosting: bool,
 	fire: bool
 ) -> void:
 	if multiplayer.has_multiplayer_peer():
-		target_ship._sync_input.rpc(throttle, strafe, rotation, boosting, fire)
+		target_ship._sync_input.rpc(throttle, strafe, rotation_input, boosting, fire)
 	else:
 		target_ship.throttle_input = throttle
 		target_ship.strafe_input = strafe
-		target_ship.rotation_input = rotation
+		target_ship.rotation_input = rotation_input
 		target_ship.is_boosting = boosting
 		target_ship.fire_primary_input = fire
 
@@ -323,17 +342,34 @@ func _shape_gamepad_axis(value: float) -> float:
 
 func _get_gamepad_rotation_input() -> Vector3:
 	var strongest_input: Vector3 = Vector3.ZERO
-	var strongest_magnitude: float = 0.0
 	var connected_joypads: Array[int] = Input.get_connected_joypads()
 	for device_id: int in connected_joypads:
-		var rotation: Vector3 = Vector3(
+		var rotation_axes: Vector3 = Vector3(
 			Input.get_joy_axis(device_id, JOY_AXIS_RIGHT_Y),
 			-Input.get_joy_axis(device_id, JOY_AXIS_LEFT_X),
 			Input.get_joy_axis(device_id, JOY_AXIS_RIGHT_X)
 		)
-		var magnitude: float = rotation.length_squared()
-		if magnitude > strongest_magnitude:
-			strongest_input = rotation
-			strongest_magnitude = magnitude
+		if absf(rotation_axes.x) > absf(strongest_input.x):
+			strongest_input.x = rotation_axes.x
+		if absf(rotation_axes.y) > absf(strongest_input.y):
+			strongest_input.y = rotation_axes.y
+		if absf(rotation_axes.z) > absf(strongest_input.z):
+			strongest_input.z = rotation_axes.z
 	return strongest_input
+
+
+func _get_strongest_gamepad_axis(axis: int) -> float:
+	var strongest_value: float = 0.0
+	for device_id: int in Input.get_connected_joypads():
+		var axis_value: float = Input.get_joy_axis(device_id, axis)
+		if absf(axis_value) > absf(strongest_value):
+			strongest_value = axis_value
+	return strongest_value
+
+
+func _is_gamepad_boost_pressed() -> bool:
+	for device_id: int in Input.get_connected_joypads():
+		if _shape_gamepad_axis(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_LEFT)) > 0.0:
+			return true
+	return false
 

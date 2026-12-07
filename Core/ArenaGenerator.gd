@@ -8,17 +8,21 @@ const MEDIUM_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateMed
 const LARGE_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateLarge.tscn")
 const CHECKPOINT_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateCheckpoint.tscn")
 
+const CANONICAL_MOON_RADIUS: float = 18.0
+const OBSTACLE_COLLISION_LAYER: int = 1
 const HUB_RADIUS: float = 42.0
 const SPAWN_RADIUS: float = 24.0
 const SAFE_ZONE_RADIUS: float = 125.0
 const CHECKPOINT_MIN_RADIUS: float = 620.0
 const CHECKPOINT_MAX_RADIUS: float = 740.0
 const CHECKPOINT_MIN_SEPARATION: float = 200.0
-const MOON_MIN_RADIUS: float = 140.0
-const MOON_MAX_RADIUS: float = 510.0
-const MOON_BASE_COLLISION_RADIUS: float = 38.0
-const MOON_MIN_CLEARANCE: float = 34.0
-const MOON_GATE_CLEARANCE: float = 42.0
+const MOON_MIN_RADIUS: float = 125.0
+const MOON_MAX_RADIUS: float = 525.0
+const MOON_MIN_CENTER_RADIUS: float = 115.0
+const MOON_MIN_CLEARANCE: float = 14.0
+const MOON_GATE_CLEARANCE: float = 28.0
+const MOON_MAX_ATTEMPTS: int = 220
+const MOON_YIELD_INTERVAL: int = 16
 const POWER_GATE_MIN_RADIUS: float = 150.0
 const POWER_GATE_MAX_RADIUS: float = 490.0
 const POWER_GATE_MIN_CLEARANCE: float = 42.0
@@ -35,7 +39,7 @@ var _power_gate_positions: Array[Vector3] = []
 var _power_gate_radii: Array[float] = []
 var _all_gate_positions: Array[Vector3] = []
 var _all_gate_radii: Array[float] = []
-var _moon_mesh_cache: Dictionary[Mesh, Mesh] = {}
+var _canonical_moon_mesh: ArrayMesh
 var _moon_material: StandardMaterial3D
 
 
@@ -56,7 +60,7 @@ func generate_arena(match_seed: int, generated_arena: Node3D) -> bool:
 	_power_gate_radii.clear()
 	_all_gate_positions.clear()
 	_all_gate_radii.clear()
-	_moon_mesh_cache.clear()
+	_canonical_moon_mesh = null
 	_moon_material = null
 
 	progress_updated.emit(15.0, "Synthesizing lunar terrain & crater textures...")
@@ -112,6 +116,166 @@ func generate_arena(match_seed: int, generated_arena: Node3D) -> bool:
 	return true
 
 
+func generate_player_routes(
+	player_ids: Array[int],
+	checkpoints: Array[FPVGate],
+	legs_count: int = 6
+) -> Dictionary:
+	if player_ids.is_empty() or checkpoints.size() < legs_count or legs_count <= 0:
+		push_error("ArenaGenerator requires players and enough checkpoints for race routes.")
+		return {}
+	if spawn_transforms.is_empty():
+		push_error("ArenaGenerator must generate spawn transforms before race routes.")
+		return {}
+
+	var candidate_count: int = 256
+	var candidate_routes: Array[PackedInt32Array] = []
+	var route_average_distances: Array[float] = []
+	var candidate_attempts: int = 0
+	while candidate_routes.size() < candidate_count and candidate_attempts < 8192:
+		candidate_attempts += 1
+		var route_indices: PackedInt32Array = _build_route_candidate(checkpoints, legs_count)
+		if route_indices.size() != legs_count:
+			continue
+		candidate_routes.append(route_indices)
+		route_average_distances.append(_average_route_distance(route_indices, checkpoints))
+
+	if candidate_routes.is_empty():
+		push_error("ArenaGenerator could not construct a valid cross-center checkpoint route.")
+		return {}
+
+	route_average_distances.sort()
+	var target_distance: float = route_average_distances[route_average_distances.size() / 2]
+	var selected_route_indices: Array[int] = []
+	for peer_id: int in player_ids:
+		var spawn_index: int = posmod(peer_id - 1, spawn_transforms.size())
+		var spawn_point: Vector3 = spawn_transforms[spawn_index].origin
+		var best_candidate_index: int = 0
+		var best_distance_error: float = INF
+		for candidate_index: int in range(candidate_routes.size()):
+			var total_distance: float = _route_total_distance(
+				candidate_routes[candidate_index],
+				checkpoints,
+				spawn_point
+			)
+			var distance_error: float = absf(total_distance - target_distance)
+			if distance_error < best_distance_error:
+				best_candidate_index = candidate_index
+				best_distance_error = distance_error
+		selected_route_indices.append(best_candidate_index)
+
+	var all_spawn_distances: Array[float] = []
+	for spawn_index: int in range(spawn_transforms.size()):
+		var best_candidate_index: int = 0
+		var best_distance_error: float = INF
+		for candidate_index: int in range(candidate_routes.size()):
+			var total_distance: float = _route_total_distance(
+				candidate_routes[candidate_index],
+				checkpoints,
+				spawn_transforms[spawn_index].origin
+			)
+			var distance_error: float = absf(total_distance - target_distance)
+			if distance_error < best_distance_error:
+				best_candidate_index = candidate_index
+				best_distance_error = distance_error
+		all_spawn_distances.append(_route_total_distance(
+			candidate_routes[best_candidate_index],
+			checkpoints,
+			spawn_transforms[spawn_index].origin
+		))
+
+	if _distance_spread_ratio(all_spawn_distances) > 0.03:
+		var fairest_candidate_index: int = 0
+		var fairest_spread_ratio: float = INF
+		for candidate_index: int in range(candidate_routes.size()):
+			var candidate_distances: Array[float] = []
+			for spawn_index: int in range(spawn_transforms.size()):
+				candidate_distances.append(_route_total_distance(
+					candidate_routes[candidate_index],
+					checkpoints,
+					spawn_transforms[spawn_index].origin
+				))
+			var spread_ratio: float = _distance_spread_ratio(candidate_distances)
+			if spread_ratio < fairest_spread_ratio:
+				fairest_candidate_index = candidate_index
+				fairest_spread_ratio = spread_ratio
+		if fairest_spread_ratio > 0.03:
+			push_error("ArenaGenerator could not equalize route lengths within 3 percent.")
+			return {}
+		for player_index: int in range(selected_route_indices.size()):
+			selected_route_indices[player_index] = fairest_candidate_index
+
+	var routes_by_player: Dictionary[int, Array] = {}
+	for player_index: int in range(player_ids.size()):
+		var route: Array[FPVGate] = []
+		var route_indices: PackedInt32Array = candidate_routes[selected_route_indices[player_index]]
+		for checkpoint_index: int in route_indices:
+			route.append(checkpoints[checkpoint_index])
+		routes_by_player[player_ids[player_index]] = route
+	return routes_by_player
+
+
+func _build_route_candidate(
+	checkpoints: Array[FPVGate],
+	legs_count: int
+) -> PackedInt32Array:
+	var route_indices: PackedInt32Array = PackedInt32Array()
+	for leg_index: int in range(legs_count):
+		var eligible_indices: Array[int] = []
+		for checkpoint_index: int in range(checkpoints.size()):
+			if route_indices.has(checkpoint_index):
+				continue
+			if leg_index == 0:
+				eligible_indices.append(checkpoint_index)
+				continue
+			var previous_direction: Vector3 = checkpoints[route_indices[-1]].global_position.normalized()
+			var next_direction: Vector3 = checkpoints[checkpoint_index].global_position.normalized()
+			if previous_direction.dot(next_direction) <= -0.65:
+				eligible_indices.append(checkpoint_index)
+		if eligible_indices.is_empty():
+			return PackedInt32Array()
+		route_indices.append(eligible_indices[_rng.randi_range(0, eligible_indices.size() - 1)])
+	return route_indices
+
+
+func _average_route_distance(
+	route_indices: PackedInt32Array,
+	checkpoints: Array[FPVGate]
+) -> float:
+	var total_distance: float = 0.0
+	for spawn_transform: Transform3D in spawn_transforms:
+		total_distance += _route_total_distance(route_indices, checkpoints, spawn_transform.origin)
+	return total_distance / float(spawn_transforms.size())
+
+
+func _route_total_distance(
+	route_indices: PackedInt32Array,
+	checkpoints: Array[FPVGate],
+	spawn_point: Vector3
+) -> float:
+	var previous_point: Vector3 = spawn_point
+	var total_distance: float = 0.0
+	for checkpoint_index: int in route_indices:
+		var checkpoint_point: Vector3 = checkpoints[checkpoint_index].global_position
+		total_distance += previous_point.distance_to(checkpoint_point)
+		previous_point = checkpoint_point
+	return total_distance + previous_point.distance_to(spawn_point)
+
+
+func _distance_spread_ratio(distances: Array[float]) -> float:
+	if distances.size() < 2:
+		return 0.0
+	var minimum_distance: float = distances[0]
+	var maximum_distance: float = distances[0]
+	var average_distance: float = 0.0
+	for distance: float in distances:
+		minimum_distance = minf(minimum_distance, distance)
+		maximum_distance = maxf(maximum_distance, distance)
+		average_distance += distance
+	average_distance /= float(distances.size())
+	return (maximum_distance - minimum_distance) / maxf(average_distance, 0.001)
+
+
 func _build_moon_assets() -> bool:
 	var moon_sample: Node3D = MOON_SCENE.instantiate() as Node3D
 	if moon_sample == null:
@@ -122,13 +286,10 @@ func _build_moon_assets() -> bool:
 		"*", "MeshInstance3D", true, false
 	)
 	if moon_sample is MeshInstance3D:
-		_cache_moon_mesh(moon_sample as MeshInstance3D)
-	for moon_mesh_node: Node in moon_mesh_nodes:
-		_cache_moon_mesh(moon_mesh_node as MeshInstance3D)
+		moon_mesh_nodes.push_front(moon_sample)
+	var mesh_built: bool = _build_canonical_moon_mesh(moon_mesh_nodes, moon_sample)
 	moon_sample.free()
-
-	if _moon_mesh_cache.is_empty():
-		push_error("ArenaGenerator found no meshes in the moon model.")
+	if not mesh_built:
 		return false
 
 	_moon_material = StandardMaterial3D.new()
@@ -157,53 +318,120 @@ func _build_moon_assets() -> bool:
 	return true
 
 
-func _cache_moon_mesh(mesh_instance: MeshInstance3D) -> void:
-	if mesh_instance.mesh == null or _moon_mesh_cache.has(mesh_instance.mesh):
-		return
-	_moon_mesh_cache[mesh_instance.mesh] = _rebuild_moon_mesh(mesh_instance.mesh)
+func _build_canonical_moon_mesh(mesh_nodes: Array[Node], moon_root: Node3D) -> bool:
+	var transformed_vertices: Array[Vector3] = []
+	for mesh_node: Node in mesh_nodes:
+		var mesh_instance: MeshInstance3D = mesh_node as MeshInstance3D
+		if mesh_instance.mesh == null:
+			continue
+		var mesh_to_root: Transform3D = _get_transform_to_root(mesh_instance, moon_root)
+		for surface_idx: int in range(mesh_instance.mesh.get_surface_count()):
+			if mesh_instance.mesh.surface_get_primitive_type(surface_idx) != Mesh.PRIMITIVE_TRIANGLES:
+				push_error("ArenaGenerator moon meshes must use triangle surfaces.")
+				return false
+			var surface_arrays: Array = mesh_instance.mesh.surface_get_arrays(surface_idx)
+			var vertices: PackedVector3Array = surface_arrays[Mesh.ARRAY_VERTEX]
+			for vertex: Vector3 in vertices:
+				transformed_vertices.append(mesh_to_root * vertex)
+
+	if transformed_vertices.is_empty():
+		push_error("ArenaGenerator found no vertices in the moon model.")
+		return false
+
+	var centroid: Vector3 = Vector3.ZERO
+	for vertex: Vector3 in transformed_vertices:
+		centroid += vertex
+	centroid /= float(transformed_vertices.size())
+
+	var raw_radius: float = 0.0
+	for vertex: Vector3 in transformed_vertices:
+		raw_radius = maxf(raw_radius, vertex.distance_to(centroid))
+	if raw_radius <= 0.0:
+		push_error("ArenaGenerator calculated an invalid moon radius.")
+		return false
+
+	var normalization_scale: float = CANONICAL_MOON_RADIUS / raw_radius
+	var surface_tool: SurfaceTool = SurfaceTool.new()
+	surface_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var vertex_offset: int = 0
+	for mesh_node: Node in mesh_nodes:
+		var mesh_instance: MeshInstance3D = mesh_node as MeshInstance3D
+		if mesh_instance.mesh == null:
+			continue
+		var mesh_to_root: Transform3D = _get_transform_to_root(mesh_instance, moon_root)
+		for surface_idx: int in range(mesh_instance.mesh.get_surface_count()):
+			var surface_arrays: Array = mesh_instance.mesh.surface_get_arrays(surface_idx)
+			var vertices: PackedVector3Array = surface_arrays[Mesh.ARRAY_VERTEX]
+			var uvs: PackedVector2Array = PackedVector2Array()
+			var uv_array: Variant = surface_arrays[Mesh.ARRAY_TEX_UV]
+			if uv_array is PackedVector2Array:
+				uvs = uv_array
+			var indices: PackedInt32Array = PackedInt32Array()
+			var index_array: Variant = surface_arrays[Mesh.ARRAY_INDEX]
+			if index_array is PackedInt32Array:
+				indices = index_array
+			for vertex_idx: int in range(vertices.size()):
+				_append_canonical_moon_vertex(
+					surface_tool,
+					vertices,
+					uvs,
+					vertex_idx,
+					mesh_to_root,
+					centroid,
+					normalization_scale
+				)
+			if indices.is_empty():
+				for vertex_idx: int in range(vertices.size()):
+					surface_tool.add_index(vertex_offset + vertex_idx)
+			else:
+				for vertex_idx: int in indices:
+					surface_tool.add_index(vertex_offset + vertex_idx)
+			vertex_offset += vertices.size()
+
+	surface_tool.generate_normals()
+	surface_tool.generate_tangents()
+	_canonical_moon_mesh = surface_tool.commit() as ArrayMesh
+	if _canonical_moon_mesh == null or not _has_valid_outward_normals(_canonical_moon_mesh):
+		push_error("ArenaGenerator could not rebuild valid moon normals.")
+		return false
+	return true
 
 
-func _assign_moon_assets(moon_model: Node3D) -> void:
-	var moon_mesh_nodes: Array[Node] = moon_model.find_children(
-		"*", "MeshInstance3D", true, false
-	)
-	if moon_model is MeshInstance3D:
-		_apply_moon_assets(moon_model as MeshInstance3D)
-	for moon_mesh_node: Node in moon_mesh_nodes:
-		_apply_moon_assets(moon_mesh_node as MeshInstance3D)
+func _append_canonical_moon_vertex(
+	surface_tool: SurfaceTool,
+	vertices: PackedVector3Array,
+	uvs: PackedVector2Array,
+	vertex_idx: int,
+	mesh_to_root: Transform3D,
+	centroid: Vector3,
+	normalization_scale: float
+) -> void:
+	if vertex_idx < uvs.size():
+		surface_tool.set_uv(uvs[vertex_idx])
+	else:
+		surface_tool.set_uv(Vector2.ZERO)
+	var root_vertex: Vector3 = mesh_to_root * vertices[vertex_idx]
+	surface_tool.add_vertex((root_vertex - centroid) * normalization_scale)
 
 
-func _apply_moon_assets(mesh_instance: MeshInstance3D) -> void:
-	var source_mesh: Mesh = mesh_instance.mesh
-	if source_mesh == null or not _moon_mesh_cache.has(source_mesh):
-		return
-	mesh_instance.mesh = _moon_mesh_cache[source_mesh]
-	mesh_instance.layers = 1
-	mesh_instance.material_override = _moon_material
-
-
-func _rebuild_moon_mesh(source_mesh: Mesh) -> Mesh:
-	for surface_idx: int in range(source_mesh.get_surface_count()):
-		if source_mesh.surface_get_primitive_type(surface_idx) != Mesh.PRIMITIVE_TRIANGLES:
-			return _create_fallback_sphere(source_mesh.get_aabb())
-
-	var rebuilt_mesh: ArrayMesh = null
-	for surface_idx: int in range(source_mesh.get_surface_count()):
-		var surface_tool: SurfaceTool = SurfaceTool.new()
-		surface_tool.create_from(source_mesh, surface_idx)
-		surface_tool.generate_normals()
-		surface_tool.generate_tangents()
-		rebuilt_mesh = surface_tool.commit(rebuilt_mesh)
-
-	if rebuilt_mesh == null or not _has_valid_outward_normals(rebuilt_mesh):
-		return _create_fallback_sphere(source_mesh.get_aabb())
-	return rebuilt_mesh
+func _get_transform_to_root(node: Node3D, root: Node3D) -> Transform3D:
+	var relative_transform: Transform3D = Transform3D.IDENTITY
+	var current: Node = node
+	while current != root:
+		if current == null or not current is Node3D:
+			push_error("ArenaGenerator found a moon mesh outside its model hierarchy.")
+			return Transform3D.IDENTITY
+		relative_transform = (current as Node3D).transform * relative_transform
+		current = current.get_parent()
+	if current != root:
+		push_error("ArenaGenerator found a moon mesh outside its model hierarchy.")
+		return Transform3D.IDENTITY
+	return root.transform * relative_transform
 
 
 func _has_valid_outward_normals(mesh: Mesh) -> bool:
 	if mesh.get_surface_count() == 0:
 		return false
-	var mesh_center: Vector3 = mesh.get_aabb().get_center()
 	var checked_vertex_count: int = 0
 
 	for surface_idx: int in range(mesh.get_surface_count()):
@@ -217,7 +445,7 @@ func _has_valid_outward_normals(mesh: Mesh) -> bool:
 			var normal: Vector3 = normals[vertex_idx]
 			if not normal.is_finite() or normal.length_squared() < 0.25:
 				return false
-			var outward: Vector3 = vertices[vertex_idx] - mesh_center
+			var outward: Vector3 = vertices[vertex_idx]
 			if outward.length_squared() < 0.000001:
 				continue
 			if normal.normalized().dot(outward.normalized()) <= 0.0:
@@ -225,21 +453,6 @@ func _has_valid_outward_normals(mesh: Mesh) -> bool:
 			checked_vertex_count += 1
 
 	return checked_vertex_count > 0
-
-
-func _create_fallback_sphere(original_bounds: AABB) -> SphereMesh:
-	var fallback_sphere: SphereMesh = SphereMesh.new()
-	var diameter: float = maxf(
-		original_bounds.size.x,
-		maxf(original_bounds.size.y, original_bounds.size.z)
-	)
-	fallback_sphere.radius = maxf(diameter * 0.5, 1.0)
-	fallback_sphere.height = fallback_sphere.radius * 2.0
-	fallback_sphere.center_offset = original_bounds.get_center()
-	fallback_sphere.radial_segments = 64
-	fallback_sphere.rings = 32
-	push_warning("ArenaGenerator moon mesh has no valid outward normals; using a SphereMesh fallback.")
-	return fallback_sphere
 
 
 func _create_hub_marker(parent: Node3D) -> void:
@@ -352,14 +565,14 @@ func _is_checkpoint_position_clear(candidate: Vector3) -> bool:
 
 
 func _generate_moons(parent: Node3D, tree: SceneTree) -> bool:
-	var moon_count: int = _rng.randi_range(38, 46)
+	var moon_count: int = _rng.randi_range(120, 150)
 	for moon_index: int in range(moon_count):
-		var moon_scale: float = _rng.randf_range(0.40, 2.30)
-		var moon_radius: float = MOON_BASE_COLLISION_RADIUS * moon_scale
+		var moon_scale: float = _rng.randf_range(0.45, 2.45)
+		var moon_radius: float = CANONICAL_MOON_RADIUS * moon_scale
 		var candidate: Vector3 = Vector3.ZERO
 		var accepted: bool = false
-		for _attempt: int in range(MAX_ATTEMPTS):
-			candidate = _random_sphere_position(MOON_MIN_RADIUS, MOON_MAX_RADIUS)
+		for _attempt: int in range(MOON_MAX_ATTEMPTS):
+			candidate = _random_moon_position()
 			if _is_moon_position_clear(candidate, moon_radius):
 				accepted = true
 				break
@@ -371,41 +584,42 @@ func _generate_moons(parent: Node3D, tree: SceneTree) -> bool:
 		var moon_body: StaticBody3D = StaticBody3D.new()
 		moon_body.name = "GeneratedMoon%02d" % (moon_index + 1)
 		moon_body.position = candidate
-		moon_body.scale = Vector3.ONE * moon_scale
-		moon_body.collision_layer = 1
-		moon_body.collision_mask = 1
-
-		var moon_model: Node3D = MOON_SCENE.instantiate() as Node3D
-		if moon_model == null:
-			push_error("ArenaGenerator could not instantiate the moon model.")
-			return false
-		moon_model.name = "MoonModel"
-		moon_model.position = Vector3(0.0, -37.6, 0.0)
-		moon_model.rotation = Vector3(
+		moon_body.rotation = Vector3(
 			_rng.randf_range(0.0, TAU),
 			_rng.randf_range(0.0, TAU),
 			_rng.randf_range(0.0, TAU)
 		)
-		_assign_moon_assets(moon_model)
-		moon_body.add_child(moon_model)
+		moon_body.scale = Vector3.ONE * moon_scale
+		moon_body.collision_layer = OBSTACLE_COLLISION_LAYER
+		moon_body.collision_mask = 0
+
+		var moon_mesh_instance: MeshInstance3D = MeshInstance3D.new()
+		moon_mesh_instance.name = "MoonSurface"
+		moon_mesh_instance.transform = Transform3D.IDENTITY
+		moon_mesh_instance.mesh = _canonical_moon_mesh
+		moon_mesh_instance.material_override = _moon_material
+		moon_mesh_instance.layers = 1
+		moon_body.add_child(moon_mesh_instance)
 
 		var moon_collision: CollisionShape3D = CollisionShape3D.new()
 		moon_collision.name = "CollisionShape3D"
 		var sphere_shape: SphereShape3D = SphereShape3D.new()
-		sphere_shape.radius = MOON_BASE_COLLISION_RADIUS
+		sphere_shape.radius = CANONICAL_MOON_RADIUS * 0.96
 		moon_collision.shape = sphere_shape
+		moon_collision.transform = Transform3D.IDENTITY
 		moon_body.add_child(moon_collision)
 		parent.add_child(moon_body)
 
 		_moon_positions.append(candidate)
 		_moon_radii.append(moon_radius)
-		await tree.process_frame
+		if (moon_index + 1) % MOON_YIELD_INTERVAL == 0:
+			await tree.process_frame
 
 	return true
 
 
 func _is_moon_position_clear(candidate: Vector3, moon_radius: float) -> bool:
-	if candidate.length() - moon_radius < SAFE_ZONE_RADIUS:
+	if candidate.length() < MOON_MIN_CENTER_RADIUS:
 		return false
 
 	for index: int in range(_moon_positions.size()):
@@ -423,6 +637,23 @@ func _is_moon_position_clear(candidate: Vector3, moon_radius: float) -> bool:
 			return false
 
 	return true
+
+
+func _random_moon_position() -> Vector3:
+	var direction: Vector3 = Vector3(
+		_rng.randfn(),
+		_rng.randfn(),
+		_rng.randfn()
+	)
+	if direction.length_squared() < 0.000001:
+		direction = Vector3.UP
+	var minimum_radius_cubed: float = pow(MOON_MIN_RADIUS, 3.0)
+	var maximum_radius_cubed: float = pow(MOON_MAX_RADIUS, 3.0)
+	var radius: float = pow(
+		_rng.randf_range(minimum_radius_cubed, maximum_radius_cubed),
+		1.0 / 3.0
+	)
+	return direction.normalized() * radius
 
 
 func _generate_power_up_gates(parent: Node3D, tree: SceneTree) -> bool:
@@ -509,7 +740,7 @@ func _is_power_gate_position_clear(
 func _create_gate(
 	parent: Node3D,
 	gate_name: String,
-	position: Vector3,
+	gate_position: Vector3,
 	gate_size_index: int,
 	gate_type: int
 ) -> FPVGate:
@@ -540,7 +771,7 @@ func _create_gate(
 		_:
 			gate.gate_type = FPVGate.GateType.PATH
 	parent.add_child(gate)
-	gate.position = position
+	gate.position = gate_position
 	if gate_size_index == FPVGate.GateSize.CHECKPOINT:
 		var dir_to_center: Vector3 = (Vector3.ZERO - gate.global_position).normalized()
 		gate.look_at(Vector3.ZERO, _safe_up_for_direction(dir_to_center))

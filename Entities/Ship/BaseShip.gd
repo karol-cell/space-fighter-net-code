@@ -294,7 +294,12 @@ func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) 
 		st.add_vertex(vertex)
 
 
-func _add_engine_nacelle(position: Vector3, side: float, hull_mat: StandardMaterial3D, dark_mat: StandardMaterial3D) -> void:
+func _add_engine_nacelle(
+	nacelle_position: Vector3,
+	side: float,
+	hull_mat: StandardMaterial3D,
+	dark_mat: StandardMaterial3D
+) -> void:
 	var nacelle: MeshInstance3D = MeshInstance3D.new()
 	nacelle.name = "EngineNacelle%s" % ("L" if side < 0.0 else "R")
 	var nacelle_mesh: CylinderMesh = CylinderMesh.new()
@@ -306,7 +311,7 @@ func _add_engine_nacelle(position: Vector3, side: float, hull_mat: StandardMater
 	nacelle.mesh = nacelle_mesh
 	nacelle.material_override = hull_mat
 	nacelle.transform = Transform3D.IDENTITY
-	nacelle.position = position
+	nacelle.position = nacelle_position
 	nacelle.rotation_degrees.x = 90.0
 	visual_model.add_child(nacelle)
 
@@ -320,12 +325,12 @@ func _add_engine_nacelle(position: Vector3, side: float, hull_mat: StandardMater
 	nozzle_mesh.rings = 24
 	nozzle.mesh = nozzle_mesh
 	nozzle.material_override = dark_mat
-	nozzle.position = position + Vector3(0.0, 0.0, 1.0)
+	nozzle.position = nacelle_position + Vector3(0.0, 0.0, 1.0)
 	nozzle.rotation_degrees.x = 90.0
 	visual_model.add_child(nozzle)
 
 
-func _add_hull_trim(hull_mat: StandardMaterial3D) -> void:
+func _add_hull_trim(_hull_mat: StandardMaterial3D) -> void:
 	var trim_mat: StandardMaterial3D = StandardMaterial3D.new()
 	trim_mat.albedo_color = Color(0.16, 0.78, 0.96, 1.0)
 	trim_mat.emission_enabled = true
@@ -492,9 +497,9 @@ func _check_collisions(delta: float, pre_slide_velocity: Vector3) -> void:
 
 @rpc("any_peer", "call_local", "unreliable_ordered")
 func _sync_input(p_throttle: float, p_strafe: Vector2, p_rotation: Vector3, p_boosting: bool, p_fire: bool) -> void:
-	throttle_input = p_throttle
-	strafe_input = p_strafe
-	rotation_input = p_rotation
+	throttle_input = clampf(p_throttle, -1.0, 1.0)
+	strafe_input = p_strafe.limit_length(1.0)
+	rotation_input = p_rotation.clamp(Vector3.ONE * -1.0, Vector3.ONE)
 	is_boosting = p_boosting
 	fire_primary_input = p_fire
 
@@ -1242,9 +1247,13 @@ func _respawn_authoritative(attacker_peer_id: int) -> void:
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.randomize()
-	var offset: Vector3 = Vector3(rng.randf_range(-60.0, 60.0), rng.randf_range(-20.0, 20.0), rng.randf_range(-80.0, 80.0))
+	var spawn_offset: Vector3 = Vector3(
+		rng.randf_range(-60.0, 60.0),
+		rng.randf_range(-20.0, 20.0),
+		rng.randf_range(-80.0, 80.0)
+	)
 	global_transform = _spawn_transform
-	global_transform.origin += offset
+	global_transform.origin += spawn_offset
 	velocity = Vector3.ZERO
 
 	if multiplayer.has_multiplayer_peer():
