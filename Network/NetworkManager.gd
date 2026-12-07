@@ -16,6 +16,8 @@ var multiplayer_peer: MultiplayerPeer = null
 var player_scores: Dictionary = {}
 var player_names: Dictionary = {}
 var player_ship_selections: Dictionary = {}
+var pending_ship_requests: Dictionary = {}
+var active_arena_peers: Dictionary = {}
 
 
 func _ready() -> void:
@@ -147,6 +149,8 @@ func disconnect_from_game() -> void:
 	player_scores.clear()
 	player_names.clear()
 	player_ship_selections.clear()
+	pending_ship_requests.clear()
+	active_arena_peers.clear()
 	print("NetworkManager: Disconnected from game.")
 
 
@@ -174,6 +178,158 @@ func record_death(victim_id: int) -> void:
 
 	player_scores[victim_id]["deaths"] += 1
 	_broadcast_scores.rpc(player_scores)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func request_player_ship(ship_index: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id <= 1:
+		return
+	player_ship_selections[sender_id] = clampi(ship_index, 0, 2)
+	pending_ship_requests[sender_id] = clampi(ship_index, 0, 2)
+	fulfill_pending_ship_requests()
+
+
+func fulfill_pending_ship_requests() -> void:
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	var current_scene: Node = get_tree().current_scene
+	if (
+		current_scene == null
+		or not current_scene.is_node_ready()
+		or not current_scene.has_method("handle_player_ship_request")
+	):
+		return
+	for peer_id_value: Variant in pending_ship_requests.keys():
+		var peer_id: int = int(peer_id_value)
+		var ship_index: int = int(pending_ship_requests[peer_id])
+		current_scene.call("handle_player_ship_request", peer_id, ship_index)
+		pending_ship_requests.erase(peer_id)
+
+
+func register_arena_peer(peer_id: int) -> void:
+	if multiplayer.has_multiplayer_peer() and multiplayer.is_server() and peer_id > 0:
+		active_arena_peers[peer_id] = true
+
+
+func unregister_arena_peer(peer_id: int) -> void:
+	active_arena_peers.erase(peer_id)
+
+
+func send_ship_snapshot(
+	peer_id: int,
+	ship_owner_peer_id: int,
+	ship_index: int,
+	ship_transform: Transform3D,
+	ship_velocity: Vector3,
+	hull: float,
+	shield: float,
+	dead: bool
+) -> void:
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	_receive_ship_snapshot.rpc_id(
+		peer_id,
+		ship_owner_peer_id,
+		ship_index,
+		ship_transform,
+		ship_velocity,
+		hull,
+		shield,
+		dead
+	)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_ship_snapshot(
+	ship_owner_peer_id: int,
+	ship_index: int,
+	ship_transform: Transform3D,
+	ship_velocity: Vector3,
+	hull: float,
+	shield: float,
+	dead: bool
+) -> void:
+	if multiplayer.is_server():
+		return
+	var current_scene: Node = get_tree().current_scene
+	if current_scene != null and current_scene.has_method("apply_ship_snapshot"):
+		current_scene.call(
+			"apply_ship_snapshot",
+			ship_owner_peer_id,
+			ship_index,
+			ship_transform,
+			ship_velocity,
+			hull,
+			shield,
+			dead
+		)
+
+
+func remove_ship_replica(peer_id: int, owner_peer_id: int) -> void:
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	_receive_ship_removal.rpc_id(peer_id, owner_peer_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_ship_removal(owner_peer_id: int) -> void:
+	if multiplayer.is_server():
+		return
+	var current_scene: Node = get_tree().current_scene
+	if current_scene != null and current_scene.has_method("remove_ship_replica"):
+		current_scene.call("remove_ship_replica", owner_peer_id)
+
+
+func replicate_ship_state(
+	ship: BaseShip,
+	ship_transform: Transform3D,
+	ship_velocity: Vector3,
+	hull: float,
+	shield: float,
+	dead: bool
+) -> void:
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	for peer_id_value: Variant in active_arena_peers.keys():
+		var peer_id: int = int(peer_id_value)
+		if peer_id == 1:
+			continue
+		_receive_ship_state.rpc_id(
+			peer_id,
+			ship.owner_peer_id,
+			ship_transform,
+			ship_velocity,
+			hull,
+			shield,
+			dead
+		)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _receive_ship_state(
+	owner_peer_id: int,
+	ship_transform: Transform3D,
+	ship_velocity: Vector3,
+	hull: float,
+	shield: float,
+	dead: bool
+) -> void:
+	if multiplayer.is_server():
+		return
+	var current_scene: Node = get_tree().current_scene
+	if current_scene != null and current_scene.has_method("apply_ship_state"):
+		current_scene.call(
+			"apply_ship_state",
+			owner_peer_id,
+			ship_transform,
+			ship_velocity,
+			hull,
+			shield,
+			dead
+		)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
@@ -255,6 +411,8 @@ func _on_peer_connected(id: int) -> void:
 
 func _on_peer_disconnected(id: int) -> void:
 	print("NetworkManager: Peer disconnected: %d" % id)
+	pending_ship_requests.erase(id)
+	active_arena_peers.erase(id)
 	if multiplayer.is_server():
 		if player_scores.has(id):
 			player_scores.erase(id)

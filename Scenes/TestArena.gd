@@ -4,108 +4,176 @@ extends Node3D
 const BASE_SHIP_SCENE: PackedScene = preload("res://Entities/Ship/BaseShip.tscn")
 
 @onready var ships_node: Node3D = $Ships
-@onready var ship_spawner: MultiplayerSpawner = $ShipSpawner
 @onready var flight_hud: FlightHUD = $FlightHUD
 @onready var pause_overlay: PauseOverlay = $PauseOverlay
 
 var _spawned_rig_peer_id: int = 0
+var _arena_ready_peer_ids: Dictionary = {}
+var _spawn_slots: Dictionary = {}
+var _local_ship_received: bool = false
+var _host_ship_received: bool = false
+var _ship_sync_retry_timer: float = 0.0
 
 func _ready() -> void:
 	_configure_celestial_lighting()
 	_configure_surface_materials()
 
-	ship_spawner.spawn_function = Callable(self, "_create_spawned_ship")
-	ship_spawner.spawned.connect(_on_ship_spawned)
-
 	if NetworkManager:
-		NetworkManager.player_connected.connect(_on_player_connected)
 		NetworkManager.player_disconnected.connect(_on_player_disconnected)
 
 	if multiplayer.has_multiplayer_peer():
 		if multiplayer.is_server():
-			_spawn_existing_players()
+			_arena_ready_peer_ids[1] = true
+			NetworkManager.register_arena_peer(1)
+			_spawn_ship(1)
+			NetworkManager.call_deferred("fulfill_pending_ship_requests")
 		else:
-			_request_player_ship.rpc_id(1, clampi(SettingsManager.selected_ship_index, 0, 2))
+			_request_local_ship_sync()
 			call_deferred("_bind_local_ship_when_ready")
 	else:
 		_spawn_ship(1)
 		call_deferred("_bind_local_ship_when_ready")
 
 
-func _spawn_existing_players() -> void:
-	_spawn_ship(1)
-	for peer_id: int in multiplayer.get_peers():
-		_spawn_ship(peer_id)
+func _process(delta: float) -> void:
+	if (
+		not multiplayer.has_multiplayer_peer()
+		or multiplayer.is_server()
+		or (_local_ship_received and _host_ship_received)
+	):
+		return
+	_ship_sync_retry_timer -= delta
+	if _ship_sync_retry_timer <= 0.0:
+		_request_local_ship_sync()
 
 
-func _on_player_connected(peer_id: int) -> void:
-	if multiplayer.is_server():
-		_spawn_ship(peer_id)
+func _request_local_ship_sync() -> void:
+	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
+		return
+	NetworkManager.request_player_ship.rpc_id(
+		1,
+		clampi(SettingsManager.selected_ship_index, 0, 2)
+	)
+	_ship_sync_retry_timer = 1.0
 
 
 func _on_player_disconnected(peer_id: int) -> void:
 	if multiplayer.is_server():
+		NetworkManager.unregister_arena_peer(peer_id)
 		_despawn_ship(peer_id)
 
 
-@rpc("any_peer", "call_remote", "reliable")
-func _request_player_ship(requested_ship_index: int) -> void:
-	if not multiplayer.is_server():
+func handle_player_ship_request(peer_id: int, requested_ship_index: int) -> void:
+	if not multiplayer.is_server() or peer_id <= 1:
 		return
-	var sender_id: int = multiplayer.get_remote_sender_id()
-	if sender_id != 0:
-		var ship_index: int = clampi(requested_ship_index, 0, 2)
-		NetworkManager.player_ship_selections[sender_id] = ship_index
-		_spawn_ship(sender_id, ship_index)
+	_arena_ready_peer_ids[peer_id] = true
+	if _find_ship(1) == null:
+		_spawn_ship(1)
+	var ship_index: int = clampi(requested_ship_index, 0, 2)
+	NetworkManager.player_ship_selections[peer_id] = ship_index
+	var requested_ship: BaseShip = _find_ship(peer_id)
+	if requested_ship == null:
+		_spawn_ship(peer_id, ship_index)
+	elif requested_ship.selected_ship_index != ship_index:
+		requested_ship.set_selected_ship_index(ship_index)
 
+	_send_ship_snapshots(peer_id)
+	NetworkManager.register_arena_peer(peer_id)
+
+
+func _exit_tree() -> void:
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	for peer_id_value: Variant in _arena_ready_peer_ids.keys():
+		NetworkManager.unregister_arena_peer(int(peer_id_value))
 
 func _spawn_ship(peer_id: int, requested_ship_index: int = -1) -> void:
 	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
 		return
-	if _find_ship(peer_id) != null:
+	var existing_ship: BaseShip = _find_ship(peer_id)
+	if existing_ship != null:
 		if requested_ship_index >= 0:
-			var existing_ship: BaseShip = _find_ship(peer_id)
 			existing_ship.set_selected_ship_index(requested_ship_index)
-			existing_ship.sync_ship_selection.rpc(requested_ship_index)
+		_announce_ship_to_active_peers(existing_ship)
 		return
 	var ship_index: int = int(NetworkManager.player_ship_selections.get(peer_id, SettingsManager.selected_ship_index))
-	var spawn_data: Dictionary = {
-		"peer_id": peer_id,
-		"ship_index": clampi(ship_index, 0, 2),
-	}
+	if requested_ship_index >= 0:
+		ship_index = requested_ship_index
+	var new_ship: BaseShip = _instantiate_ship(peer_id, clampi(ship_index, 0, 2))
+	ships_node.add_child(new_ship)
+	if peer_id == 1:
+		call_deferred("_try_bind_local_ship", 1)
 	if multiplayer.has_multiplayer_peer():
-		ship_spawner.spawn(spawn_data)
-		if peer_id == multiplayer.get_unique_id():
-			call_deferred("_bind_local_ship_when_ready")
+		_announce_ship_to_active_peers(new_ship)
 	else:
-		var ship: BaseShip = _create_spawned_ship(spawn_data) as BaseShip
-		ships_node.add_child(ship)
-		call_deferred("_bind_local_ship_when_ready")
+		call_deferred("_try_bind_local_ship", 1)
 
 
-func _create_spawned_ship(spawn_data: Variant) -> Node:
-	var spawn_map: Dictionary = spawn_data as Dictionary
-	var peer_id: int = int(spawn_map.get("peer_id", 1))
-	var ship_index: int = clampi(int(spawn_map.get("ship_index", 0)), 0, 2)
+func _announce_ship_to_active_peers(ship: BaseShip) -> void:
+	for peer_id_value: Variant in _arena_ready_peer_ids.keys():
+		var peer_id: int = int(peer_id_value)
+		if peer_id == 1:
+			continue
+		NetworkManager.send_ship_snapshot(
+			peer_id,
+			ship.owner_peer_id,
+			ship.selected_ship_index,
+			ship.global_transform,
+			ship.velocity,
+			ship.current_hull,
+			ship.current_shield,
+			ship.is_dead
+		)
+
+
+func _instantiate_ship(peer_id: int, ship_index: int) -> BaseShip:
 	var ship: BaseShip = BASE_SHIP_SCENE.instantiate() as BaseShip
 	ship.name = "Ship_%d" % peer_id
 	ship.owner_peer_id = peer_id
 	ship.set_multiplayer_authority(1)
-	ship.global_position = _get_spawn_position(peer_id)
+	if multiplayer.has_multiplayer_peer():
+		var spawn_position: Vector3 = _get_spawn_position(peer_id)
+		ship.transform = Transform3D(
+			Basis.looking_at(-spawn_position, Vector3.UP),
+			spawn_position
+		)
+	else:
+		ship.transform = Transform3D.IDENTITY
 	ship.set_selected_ship_index(ship_index)
 	return ship
 
 
 func _get_spawn_position(peer_id: int) -> Vector3:
-	var peer_index: int = peer_id - 1
-	var row: int = peer_index / 4
-	var column: int = peer_index % 4
-	return Vector3(float(column - 1) * 12.0, 0.0, float(row) * -12.0)
+	var spawn_slot: int = int(_spawn_slots.get(peer_id, -1))
+	if spawn_slot < 0:
+		var occupied_slots: Dictionary = {}
+		for slot_value: Variant in _spawn_slots.values():
+			occupied_slots[int(slot_value)] = true
+		spawn_slot = 0
+		while occupied_slots.has(spawn_slot):
+			spawn_slot += 1
+		_spawn_slots[peer_id] = spawn_slot
+
+	if spawn_slot == 0:
+		return Vector3(-12.0, 0.0, 0.0)
+	if spawn_slot == 1:
+		return Vector3(12.0, 0.0, 0.0)
+
+	var ring_slot: int = spawn_slot - 2
+	var angle: float = TAU * float(ring_slot) / float(NetworkManager.MAX_CLIENTS)
+	return Vector3(sin(angle) * 24.0, 0.0, cos(angle) * 24.0)
 
 
 func _despawn_ship(peer_id: int) -> void:
+	_arena_ready_peer_ids.erase(peer_id)
+	_spawn_slots.erase(peer_id)
 	var ship: BaseShip = _find_ship(peer_id)
 	if ship:
+		if multiplayer.has_multiplayer_peer():
+			for active_peer_value: Variant in _arena_ready_peer_ids.keys():
+				var active_peer_id: int = int(active_peer_value)
+				if active_peer_id != 1:
+					NetworkManager.remove_ship_replica(active_peer_id, peer_id)
 		ship.queue_free()
 
 
@@ -118,11 +186,76 @@ func _find_ship(peer_id: int) -> BaseShip:
 	return null
 
 
-func _on_ship_spawned(spawned_node: Node) -> void:
-	if not spawned_node is BaseShip:
+func _send_ship_snapshots(peer_id: int) -> void:
+	for child: Node in ships_node.get_children():
+		if not child is BaseShip:
+			continue
+		var ship: BaseShip = child as BaseShip
+		NetworkManager.send_ship_snapshot(
+			peer_id,
+			ship.owner_peer_id,
+			ship.selected_ship_index,
+			ship.global_transform,
+			ship.velocity,
+			ship.current_hull,
+			ship.current_shield,
+			ship.is_dead
+		)
+
+
+func apply_ship_snapshot(
+	peer_id: int,
+	ship_index: int,
+	ship_transform: Transform3D,
+	ship_velocity: Vector3,
+	hull: float,
+	shield: float,
+	dead: bool
+) -> void:
+	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 		return
-	var local_peer_id: int = multiplayer.get_unique_id()
-	call_deferred("_try_bind_local_ship", local_peer_id)
+	var ship: BaseShip = _find_ship(peer_id)
+	if ship == null:
+		ship = _instantiate_ship(peer_id, ship_index)
+		ships_node.add_child(ship)
+	else:
+		ship.set_selected_ship_index(ship_index)
+	ship.global_transform = ship_transform
+	ship.velocity = ship_velocity
+	ship.current_hull = clampf(hull, 0.0, ship.max_hull)
+	ship.current_shield = clampf(shield, 0.0, ship.max_shield)
+	ship.is_dead = dead
+	ship._set_ship_visibility(not dead)
+	ship.health_changed.emit(ship.current_hull, ship.max_hull, ship.current_shield, ship.max_shield)
+	if peer_id == multiplayer.get_unique_id():
+		_local_ship_received = true
+		call_deferred("_try_bind_local_ship", peer_id)
+	if peer_id == 1:
+		_host_ship_received = true
+
+
+func apply_ship_state(
+	peer_id: int,
+	ship_transform: Transform3D,
+	ship_velocity: Vector3,
+	hull: float,
+	shield: float,
+	dead: bool
+) -> void:
+	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
+		return
+	var ship: BaseShip = _find_ship(peer_id)
+	if ship:
+		ship.apply_replicated_state(ship_transform, ship_velocity, hull, shield, dead)
+
+
+func remove_ship_replica(peer_id: int) -> void:
+	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
+		return
+	_spawn_slots.erase(peer_id)
+	var ship: BaseShip = _find_ship(peer_id)
+	if ship:
+		ship.queue_free()
 
 
 func _bind_local_ship_when_ready() -> void:

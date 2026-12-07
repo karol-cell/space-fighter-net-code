@@ -352,4 +352,3 @@ func _get_gamepad_rotation_input() -> Vector3:
 			strongest_input = rotation
 			strongest_magnitude = magnitude
 	return strongest_input
-

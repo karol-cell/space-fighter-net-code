@@ -145,6 +145,7 @@ func _apply_ship_variant(index: int) -> void:
 		variant.visible = variant_index == selected_ship_index
 		if variant_index == selected_ship_index:
 			active_variant = variant
+			_restore_variant_render_visibility(variant)
 
 	if active_variant == null:
 		return
@@ -374,6 +375,7 @@ func set_as_local_player(is_local: bool) -> void:
 
 func _physics_process(delta: float) -> void:
 	if is_dead:
+		_replicate_authoritative_state()
 		_update_engine_vfx(delta)
 		_update_damage_vfx()
 		return
@@ -388,7 +390,7 @@ func _physics_process(delta: float) -> void:
 			move_and_slide()
 			if multiplayer.is_server():
 				_check_collisions(delta, pre_slide_velocity)
-			_replicate_state.rpc(global_transform, velocity, current_hull, current_shield)
+				_replicate_authoritative_state()
 	else:
 		_update_timers(delta)
 		_apply_rotation(delta)
@@ -400,6 +402,19 @@ func _physics_process(delta: float) -> void:
 
 	_update_engine_vfx(delta)
 	_update_damage_vfx()
+
+
+func _replicate_authoritative_state() -> void:
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	NetworkManager.replicate_ship_state(
+		self,
+		global_transform,
+		velocity,
+		current_hull,
+		current_shield,
+		is_dead
+	)
 
 
 func _update_damage_vfx() -> void:
@@ -629,11 +644,19 @@ func _handle_weapons(_delta: float) -> void:
 
 
 
-@rpc("authority", "call_remote", "unreliable")
-func _replicate_state(p_transform: Transform3D, p_velocity: Vector3, p_hull: float, p_shield: float) -> void:
+func apply_replicated_state(
+	p_transform: Transform3D,
+	p_velocity: Vector3,
+	p_hull: float,
+	p_shield: float,
+	p_is_dead: bool
+) -> void:
 	if not is_multiplayer_authority():
 		global_transform = p_transform
 		velocity = p_velocity
+		is_dead = p_is_dead
+		var should_be_visible: bool = not p_is_dead
+		_apply_visual_visibility(should_be_visible)
 		var took_hull_dmg: bool = p_hull < _prev_replicated_hull - 0.01
 		var took_shield_dmg: bool = p_shield < _prev_replicated_shield - 0.01
 		_prev_replicated_hull = p_hull
@@ -1217,12 +1240,67 @@ func _set_ship_visibility(visible_state: bool) -> void:
 			damage_sparks.restart()
 	if engine_trail and visible_state:
 		engine_trail.restart()
-	if visual_model:
-		visual_model.visible = visible_state
+	_apply_visual_visibility(visible_state)
 	for child in get_children():
 		if child is CollisionShape3D:
 			var shape_node: CollisionShape3D = child as CollisionShape3D
 			shape_node.disabled = not visible_state
+
+
+func _apply_visual_visibility(visible_state: bool) -> void:
+	if visual_model == null:
+		return
+	var model_visibility_changed: bool = visual_model.visible != visible_state
+	if model_visibility_changed:
+		visual_model.visible = visible_state
+	for variant_index: int in range(3):
+		var variant: Node3D = visual_model.get_node_or_null(
+			"ShipVariant%d" % variant_index
+		) as Node3D
+		if variant:
+			var should_be_visible: bool = visible_state and variant_index == selected_ship_index
+			var variant_visibility_changed: bool = variant.visible != should_be_visible
+			if variant_visibility_changed:
+				variant.visible = should_be_visible
+			if should_be_visible and (model_visibility_changed or variant_visibility_changed):
+				_restore_variant_render_visibility(variant)
+
+
+func _restore_variant_render_visibility(node: Node) -> void:
+	if node is Node3D:
+		var visual_node: Node3D = node as Node3D
+		if not visual_node.visible:
+			visual_node.visible = true
+	if node is VisualInstance3D:
+		var visual_instance: VisualInstance3D = node as VisualInstance3D
+		visual_instance.layers = 1
+	if node is GeometryInstance3D:
+		var geometry_instance: GeometryInstance3D = node as GeometryInstance3D
+		geometry_instance.ignore_occlusion_culling = true
+		geometry_instance.extra_cull_margin = 4.0
+	if node is MeshInstance3D:
+		_ensure_mesh_readability(node as MeshInstance3D)
+	for child: Node in node.get_children():
+		_restore_variant_render_visibility(child)
+
+
+func _ensure_mesh_readability(mesh_instance: MeshInstance3D) -> void:
+	if mesh_instance.mesh == null:
+		return
+	for surface_index: int in range(mesh_instance.mesh.get_surface_count()):
+		var active_material: Material = mesh_instance.get_active_material(surface_index)
+		if not (active_material is StandardMaterial3D):
+			continue
+		var source_material: StandardMaterial3D = active_material as StandardMaterial3D
+		if source_material.emission_enabled:
+			continue
+		var visible_material: StandardMaterial3D = source_material.duplicate() as StandardMaterial3D
+		if visible_material == null:
+			continue
+		visible_material.emission_enabled = true
+		visible_material.emission = Color(0.10, 0.26, 0.42, 1.0)
+		visible_material.emission_energy_multiplier = 0.55
+		mesh_instance.set_surface_override_material(surface_index, visible_material)
 
 
 func _respawn_authoritative(attacker_peer_id: int) -> void:

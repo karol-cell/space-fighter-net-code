@@ -1,7 +1,6 @@
-[gd_scene load_steps=26 format=3 uid="uid://test_arena_scene"]
+[gd_scene load_steps=25 format=3 uid="uid://test_arena_scene"]
 
 [ext_resource type="PackedScene" path="res://Entities/Ship/BaseShip.tscn" id="1_baseship_scene"]
-[ext_resource type="Script" path="res://Entities/Controllers/PCRig.gd" id="2_pcrig"]
 [ext_resource type="PackedScene" path="res://UI/FlightHUD.tscn" id="3_flighthud_scene"]
 [ext_resource type="Shader" path="res://Assets/Shaders/space_sky.gdshader" id="4_space_sky_shader"]
 [ext_resource type="PackedScene" path="res://UI/PauseOverlay.tscn" id="6_pause_overlay"]
@@ -110,9 +109,6 @@ box_extents = Vector3(600, 400, 800)
 position = Vector3(0, 0, -300)
 
 [node name="Ships" type="Node3D" parent="."]
-
-[node name="ShipSpawner" type="MultiplayerSpawner" parent="."]
-spawn_path = NodePath("../Ships")
 
 [node name="ReferenceObjects" type="Node3D" parent="."]
 
