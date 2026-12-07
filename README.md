@@ -8,6 +8,8 @@ A 3D first-person space combat multiplayer prototype built in **Godot 4.7** (**F
   - **SteamWORKS (GodotSteam):** Public P2P lobbies, Steam invites, and nicknames for internet play.
   - **Local ENet:** Direct IP (port `7777`) for LAN, Radmin VPN, or local single-PC multi-instance testing.
 - **Game Mode:** Free-for-All Deathmatch.
+- **Ship selection:** Choose among three imported ship models in the main menu; the selection is saved in `user://settings.cfg` and synced to peers when the arena ship is initialized. Camera, thruster effects, and lasers use per-ship `Marker3D` mounts.
+- **FPV course gates:** White `PATH` gates mark the route, blue `SHIELD` gates restore shields, red `HEALTH` gates repair hull, and purple `CUSTOM` gates provide an extensible color option.
 
 ---
 
@@ -49,12 +51,15 @@ The gamepad layout is **FPV Mode 2**: the left stick controls throttle and yaw; 
 | **Fire Primary** | `Left Mouse Button` | `RT` (Right Trigger) |
 | **Boost** | `Left Shift` | `LT` (Left Trigger) or `A` |
 | **Toggle Mouse Flight** | `M` | — |
+| **Apply 25 Test Damage** | `K` | — |
 | **Pause / release mouse** | `Escape` | `Start / Menu` |
 | **Menu select / back** | `Enter / Space` / `Escape` | `A` / `B` |
 | **Menu navigation** | Arrow keys | D-pad / Left Stick |
 | **Re-capture mouse** | Left click | — |
 
 Use **Settings** from the main menu or the in-game pause menu to adjust and persist steering, display, and camera-shake settings in `user://settings.cfg`. Select **Return to Lobby** in the pause menu to disconnect from the active ENet or Steam session and return to the main menu.
+
+Choose **Ship 1 - Red Panda**, **Ship 2 - Flamingo**, or **Ship 3 - Frog** with the **Select Ship** control on the main menu. Fly through the color-coded FPV gate route in the test arena: white gates are path markers, blue gates recharge shields, and red gates restore hull. Gate colors/mechanics support future custom types.
 
 ---
 
@@ -86,6 +91,7 @@ space-fighter-net-code/
 ├── Core/                  # Shared settings manager and game-wide utilities
 ├── Entities/
 │   ├── Controllers/       # Input/AI/VR rigs (PCRig.gd)
+│   ├── Course/            # FPV gates and course interactions
 │   └── Ship/              # Ship doll scene & script (BaseShip.tscn, BaseShip.gd)
 ├── Network/               # SteamManager.gd & NetworkManager.gd
 ├── Scenes/                # Playable 3D arenas (TestArena.tscn)

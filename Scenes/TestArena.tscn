@@ -1,11 +1,22 @@
-[gd_scene format=3 uid="uid://test_arena_scene"]
+[gd_scene load_steps=26 format=3 uid="uid://test_arena_scene"]
 
 [ext_resource type="PackedScene" path="res://Entities/Ship/BaseShip.tscn" id="1_baseship_scene"]
 [ext_resource type="Script" path="res://Entities/Controllers/PCRig.gd" id="2_pcrig"]
 [ext_resource type="PackedScene" path="res://UI/FlightHUD.tscn" id="3_flighthud_scene"]
 [ext_resource type="Shader" path="res://Assets/Shaders/space_sky.gdshader" id="4_space_sky_shader"]
-[ext_resource type="PackedScene" path="res://Scenes/StationRing.tscn" id="5_station_ring_scene"]
 [ext_resource type="PackedScene" path="res://UI/PauseOverlay.tscn" id="6_pause_overlay"]
+[ext_resource type="Script" path="res://Scenes/TestArena.gd" id="7_test_arena"]
+[ext_resource type="PackedScene" path="res://Assets/Models/moon.glb" id="9_moon_model"]
+[ext_resource type="PackedScene" path="res://Entities/Course/FPVGate.tscn" id="10_fpv_gate"]
+[ext_resource type="PackedScene" path="res://Entities/Course/FPVGateSmall.tscn" id="11_fpv_gate_small"]
+[ext_resource type="PackedScene" path="res://Entities/Course/FPVGateMedium.tscn" id="12_fpv_gate_medium"]
+[ext_resource type="PackedScene" path="res://Entities/Course/FPVGateLarge.tscn" id="13_fpv_gate_large"]
+
+[sub_resource type="SphereMesh" id="SphereMesh_sun"]
+radius = 700.0
+height = 1400.0
+radial_segments = 128
+rings = 64
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_space_sky"]
 shader = ExtResource("4_space_sky_shader")
@@ -20,8 +31,9 @@ sky_material = SubResource("ShaderMaterial_space_sky")
 background_mode = 2
 sky = SubResource("Sky_space")
 ambient_light_source = 2
-ambient_light_color = Color(0.12, 0.15, 0.22, 1)
-ambient_light_energy = 0.5
+ambient_light_color = Color(0.28, 0.34, 0.5, 1)
+ambient_light_energy = 0.30
+reflected_light_source = 1
 tonemap_mode = 3
 glow_enabled = true
 glow_levels/1 = 1.0
@@ -29,13 +41,19 @@ glow_levels/2 = 1.0
 glow_levels/3 = 1.0
 glow_levels/4 = 0.5
 glow_levels/5 = 0.5
-glow_intensity = 0.85
+glow_intensity = 0.6
 glow_strength = 1.0
-glow_bloom = 0.18
+glow_bloom = 0.15
 glow_blend_mode = 1
 glow_hdr_threshold = 1.0
 glow_hdr_scale = 1.5
 glow_hdr_luminance_cap = 12.0
+sdfgi_enabled = true
+sdfgi_use_occlusion = true
+sdfgi_bounce_feedback = 0.65
+sdfgi_cascades = 6
+ssr_enabled = true
+ssr_max_steps = 64
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rock_dark"]
 albedo_color = Color(0.32, 0.34, 0.38, 1)
@@ -62,20 +80,6 @@ size = Vector3(14, 10, 18)
 material = SubResource("StandardMaterial3D_beacon")
 size = Vector3(4, 28, 4)
 
-[sub_resource type="SphereMesh" id="SphereMesh_asteroid_md"]
-material = SubResource("StandardMaterial3D_rock_dark")
-radius = 8.0
-height = 16.0
-radial_segments = 10
-rings = 5
-
-[sub_resource type="SphereMesh" id="SphereMesh_asteroid_lg"]
-material = SubResource("StandardMaterial3D_rock_rust")
-radius = 18.0
-height = 36.0
-radial_segments = 12
-rings = 6
-
 [sub_resource type="BoxShape3D" id="BoxShape3D_block_sm"]
 size = Vector3(6, 6, 6)
 
@@ -85,22 +89,25 @@ size = Vector3(14, 10, 18)
 [sub_resource type="BoxShape3D" id="BoxShape3D_pillar"]
 size = Vector3(4, 28, 4)
 
-[sub_resource type="SphereShape3D" id="SphereShape3D_asteroid_md"]
-radius = 8.0
-
-[sub_resource type="SphereShape3D" id="SphereShape3D_asteroid_lg"]
-radius = 18.0
+[sub_resource type="SphereShape3D" id="SphereShape3D_moon"]
+radius = 38.0
 
 [node name="TestArena" type="Node3D"]
+script = ExtResource("7_test_arena")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_space")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
-transform = Transform3D(0.766044, -0.413176, 0.492404, 0, 0.766044, 0.642788, -0.642788, -0.492404, 0.586824, 0, 60, 0)
+position = Vector3(3800, 1500, -1400)
 light_color = Color(1, 0.96, 0.9, 1)
-light_energy = 1.4
+light_energy = 3.0
 shadow_enabled = true
+
+[node name="ReflectionProbe" type="ReflectionProbe" parent="."]
+update_mode = 1
+box_extents = Vector3(600, 400, 800)
+position = Vector3(0, 0, -300)
 
 [node name="BaseShip" parent="." instance=ExtResource("1_baseship_scene")]
 
@@ -151,61 +158,55 @@ collision_layer = 1
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/RefPillar04/StaticBody3D"]
 shape = SubResource("BoxShape3D_pillar")
 
-[node name="Asteroid05" type="Node3D" parent="ReferenceObjects"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 18, -135)
-
-[node name="Mesh" type="MeshInstance3D" parent="ReferenceObjects/Asteroid05"]
-transform = Transform3D(1.2, 0, 0, 0, 0.9, 0, 0, 0, 1.1, 0, 0, 0)
-mesh = SubResource("SphereMesh_asteroid_md")
-
-[node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid05"]
+[node name="Moon05" type="StaticBody3D" parent="ReferenceObjects"]
+transform = Transform3D(0.22, 0, 0, 0, 0.22, 0, 0, 0, 0.22, 0, 18, -135)
 collision_layer = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Asteroid05/StaticBody3D"]
-shape = SubResource("SphereShape3D_asteroid_md")
+[node name="MoonModel" parent="ReferenceObjects/Moon05" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
 
-[node name="Asteroid06" type="MeshInstance3D" parent="ReferenceObjects"]
-transform = Transform3D(0.951057, 0, 0.309017, 0, 1, 0, -0.309017, 0, 0.951057, -85, -16, -150)
-mesh = SubResource("BoxMesh_block_md")
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon05"]
+shape = SubResource("SphereShape3D_moon")
 
-[node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid06"]
+[node name="Moon06" type="StaticBody3D" parent="ReferenceObjects"]
+transform = Transform3D(0.35, 0, 0, 0, 0.35, 0, 0, 0, 0.35, -85, -16, -150)
 collision_layer = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Asteroid06/StaticBody3D"]
-shape = SubResource("BoxShape3D_block_md")
+[node name="MoonModel" parent="ReferenceObjects/Moon06" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
 
-[node name="Asteroid07" type="Node3D" parent="ReferenceObjects"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 95, 28, -185)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon06"]
+shape = SubResource("SphereShape3D_moon")
 
-[node name="Mesh" type="MeshInstance3D" parent="ReferenceObjects/Asteroid07"]
-transform = Transform3D(1, 0, 0, 0, 1.3, 0, 0, 0, 0.85, 0, 0, 0)
-mesh = SubResource("SphereMesh_asteroid_lg")
-
-[node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid07"]
+[node name="Moon07" type="StaticBody3D" parent="ReferenceObjects"]
+transform = Transform3D(0.47, 0, 0, 0, 0.47, 0, 0, 0, 0.47, 95, 28, -185)
 collision_layer = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Asteroid07/StaticBody3D"]
-shape = SubResource("SphereShape3D_asteroid_lg")
+[node name="MoonModel" parent="ReferenceObjects/Moon07" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
 
-[node name="Asteroid08" type="MeshInstance3D" parent="ReferenceObjects"]
-transform = Transform3D(0.643329, 0.408287, -0.647717, -0.38072, 0.912836, 0.147138, 0.664082, 0.012015, 0.747562, -130, 42, -240)
-mesh = SubResource("BoxMesh_block_md")
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon07"]
+shape = SubResource("SphereShape3D_moon")
 
-[node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid08"]
+[node name="Moon08" type="StaticBody3D" parent="ReferenceObjects"]
+transform = Transform3D(0.28, 0, 0, 0, 0.28, 0, 0, 0, 0.28, -130, 42, -240)
 collision_layer = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Asteroid08/StaticBody3D"]
-shape = SubResource("BoxShape3D_block_md")
+[node name="MoonModel" parent="ReferenceObjects/Moon08" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
 
-[node name="Asteroid09" type="MeshInstance3D" parent="ReferenceObjects"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 45, -55, -260)
-mesh = SubResource("SphereMesh_asteroid_lg")
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon08"]
+shape = SubResource("SphereShape3D_moon")
 
-[node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid09"]
+[node name="Moon09" type="StaticBody3D" parent="ReferenceObjects"]
+transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 45, -55, -260)
 collision_layer = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Asteroid09/StaticBody3D"]
-shape = SubResource("SphereShape3D_asteroid_lg")
+[node name="MoonModel" parent="ReferenceObjects/Moon09" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon09"]
+shape = SubResource("SphereShape3D_moon")
 
 [node name="RefBlock10" type="MeshInstance3D" parent="ReferenceObjects"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -28, 12, 35)
@@ -217,38 +218,35 @@ collision_layer = 1
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/RefBlock10/StaticBody3D"]
 shape = SubResource("BoxShape3D_block_sm")
 
-[node name="Asteroid11" type="Node3D" parent="ReferenceObjects"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 75, 10, 80)
-
-[node name="Mesh" type="MeshInstance3D" parent="ReferenceObjects/Asteroid11"]
-transform = Transform3D(1.1, 0, 0, 0, 0.8, 0, 0, 0, 1.2, 0, 0, 0)
-mesh = SubResource("SphereMesh_asteroid_md")
-
-[node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid11"]
+[node name="Moon11" type="StaticBody3D" parent="ReferenceObjects"]
+transform = Transform3D(0.32, 0, 0, 0, 0.32, 0, 0, 0, 0.32, 75, 10, 80)
 collision_layer = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Asteroid11/StaticBody3D"]
-shape = SubResource("SphereShape3D_asteroid_md")
+[node name="MoonModel" parent="ReferenceObjects/Moon11" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
 
-[node name="Asteroid12" type="MeshInstance3D" parent="ReferenceObjects"]
-transform = Transform3D(0.8, 0, -0.6, 0, 1, 0, 0.6, 0, 0.8, -110, -25, 95)
-mesh = SubResource("SphereMesh_asteroid_lg")
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon11"]
+shape = SubResource("SphereShape3D_moon")
 
-[node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid12"]
+[node name="Moon12" type="StaticBody3D" parent="ReferenceObjects"]
+transform = Transform3D(0.42, 0, 0, 0, 0.42, 0, 0, 0, 0.42, -110, -25, 95)
 collision_layer = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Asteroid12/StaticBody3D"]
-shape = SubResource("SphereShape3D_asteroid_lg")
+[node name="MoonModel" parent="ReferenceObjects/Moon12" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
 
-[node name="Asteroid13" type="MeshInstance3D" parent="ReferenceObjects"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 160, -12, -25)
-mesh = SubResource("SphereMesh_asteroid_lg")
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon12"]
+shape = SubResource("SphereShape3D_moon")
 
-[node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid13"]
+[node name="Moon13" type="StaticBody3D" parent="ReferenceObjects"]
+transform = Transform3D(0.55, 0, 0, 0, 0.55, 0, 0, 0, 0.55, 160, -12, -25)
 collision_layer = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Asteroid13/StaticBody3D"]
-shape = SubResource("SphereShape3D_asteroid_lg")
+[node name="MoonModel" parent="ReferenceObjects/Moon13" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon13"]
+shape = SubResource("SphereShape3D_moon")
 
 [node name="RefPillar14" type="MeshInstance3D" parent="ReferenceObjects"]
 transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -120, 8, -15)
@@ -270,31 +268,25 @@ collision_layer = 1
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/RefBlock15/StaticBody3D"]
 shape = SubResource("BoxShape3D_block_sm")
 
-[node name="Asteroid16" type="Node3D" parent="ReferenceObjects"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -40, 75, -190)
-
-[node name="Mesh" type="MeshInstance3D" parent="ReferenceObjects/Asteroid16"]
-transform = Transform3D(1.3, 0, 0, 0, 1, 0, 0, 0, 0.9, 0, 0, 0)
-mesh = SubResource("SphereMesh_asteroid_md")
-
-[node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid16"]
+[node name="Moon16" type="StaticBody3D" parent="ReferenceObjects"]
+transform = Transform3D(0.25, 0, 0, 0, 0.25, 0, 0, 0, 0.25, -40, 75, -190)
 collision_layer = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Asteroid16/StaticBody3D"]
-shape = SubResource("SphereShape3D_asteroid_md")
+[node name="MoonModel" parent="ReferenceObjects/Moon16" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
 
-[node name="Asteroid17" type="Node3D" parent="ReferenceObjects"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 145, 65, 160)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon16"]
+shape = SubResource("SphereShape3D_moon")
 
-[node name="Mesh" type="MeshInstance3D" parent="ReferenceObjects/Asteroid17"]
-transform = Transform3D(1, 0, 0, 0, 1.15, 0, 0, 0, 1, 0, 0, 0)
-mesh = SubResource("SphereMesh_asteroid_lg")
-
-[node name="StaticBody3D" type="StaticBody3D" parent="ReferenceObjects/Asteroid17"]
+[node name="Moon17" type="StaticBody3D" parent="ReferenceObjects"]
+transform = Transform3D(0.45, 0, 0, 0, 0.45, 0, 0, 0, 0.45, 145, 65, 160)
 collision_layer = 1
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Asteroid17/StaticBody3D"]
-shape = SubResource("SphereShape3D_asteroid_lg")
+[node name="MoonModel" parent="ReferenceObjects/Moon17" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon17"]
+shape = SubResource("SphereShape3D_moon")
 
 [node name="RefBlock18" type="MeshInstance3D" parent="ReferenceObjects"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -35, -110)
@@ -309,19 +301,89 @@ shape = SubResource("BoxShape3D_block_md")
 
 [node name="Landmarks" type="Node3D" parent="."]
 
-[node name="StationRing01" parent="Landmarks" instance=ExtResource("5_station_ring_scene")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -200)
+[node name="CelestialBodies" type="Node3D" parent="Landmarks"]
 
-[node name="StationRing02" parent="Landmarks" instance=ExtResource("5_station_ring_scene")]
-transform = Transform3D(0.866025, -0.5, 0, 0.5, 0.866025, 0, 0, 0, 1, 60, 40, -350)
-trim_color = Color(1, 0.4, 0.15, 1)
+[node name="Sun" type="Node3D" parent="Landmarks/CelestialBodies"]
+position = Vector3(3800, 1500, -1400)
 
-[node name="StationRing03" parent="Landmarks" instance=ExtResource("5_station_ring_scene")]
-transform = Transform3D(0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107, -80, -20, -500)
-trim_color = Color(0.8, 0.15, 1, 1)
+[node name="SunMesh" type="MeshInstance3D" parent="Landmarks/CelestialBodies/Sun"]
+mesh = SubResource("SphereMesh_sun")
+cast_shadow = 0
 
-[node name="StationRing04" parent="Landmarks" instance=ExtResource("5_station_ring_scene")]
-transform = Transform3D(1, 0, 0, 0, 0.866025, -0.5, 0, 0.5, 0.866025, 0, 100, -700)
+[node name="Moon01" type="StaticBody3D" parent="Landmarks/CelestialBodies"]
+position = Vector3(-190, 25, -300)
+collision_layer = 1
+
+[node name="MoonModel" parent="Landmarks/CelestialBodies/Moon01" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/CelestialBodies/Moon01"]
+shape = SubResource("SphereShape3D_moon")
+
+[node name="Moon02" type="StaticBody3D" parent="Landmarks/CelestialBodies"]
+position = Vector3(190, -40, -450)
+scale = Vector3(0.65, 0.65, 0.65)
+collision_layer = 1
+
+[node name="MoonModel" parent="Landmarks/CelestialBodies/Moon02" instance=ExtResource("9_moon_model")]
+position = Vector3(0, -37.6, 0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/CelestialBodies/Moon02"]
+shape = SubResource("SphereShape3D_moon")
+
+[node name="RaceCourse" type="Node3D" parent="Landmarks"]
+
+[node name="Gate01" parent="Landmarks/RaceCourse" instance=ExtResource("11_fpv_gate_small")]
+position = Vector3(0, 0, -35)
+
+[node name="Gate02" parent="Landmarks/RaceCourse" instance=ExtResource("12_fpv_gate_medium")]
+position = Vector3(-45, 8, -90)
+rotation_degrees = Vector3(0, -35, 0)
+
+[node name="Gate03" parent="Landmarks/RaceCourse" instance=ExtResource("13_fpv_gate_large")]
+position = Vector3(-75, 35, -145)
+rotation_degrees = Vector3(0, -55, 0)
+gate_type = 1
+effect_amount = 50.0
+
+[node name="Gate04" parent="Landmarks/RaceCourse" instance=ExtResource("10_fpv_gate")]
+position = Vector3(-28, 38, -205)
+rotation_degrees = Vector3(0, 35, 0)
+
+[node name="Gate05" parent="Landmarks/RaceCourse" instance=ExtResource("10_fpv_gate")]
+position = Vector3(-95, 0, -250)
+rotation_degrees = Vector3(0, -40, 0)
+gate_type = 2
+
+[node name="Gate06" parent="Landmarks/RaceCourse" instance=ExtResource("10_fpv_gate")]
+position = Vector3(-175, 30, -245)
+rotation_degrees = Vector3(0, -90, 0)
+
+[node name="Gate07" parent="Landmarks/RaceCourse" instance=ExtResource("10_fpv_gate")]
+position = Vector3(-185, 66, -340)
+rotation_degrees = Vector3(0, 25, 0)
+
+[node name="Gate08" parent="Landmarks/RaceCourse" instance=ExtResource("10_fpv_gate")]
+position = Vector3(-80, 85, -400)
+rotation_degrees = Vector3(0, 55, 0)
+gate_type = 1
+effect_amount = 50.0
+
+[node name="Gate09" parent="Landmarks/RaceCourse" instance=ExtResource("10_fpv_gate")]
+position = Vector3(-6, 50, -465)
+
+[node name="Gate10" parent="Landmarks/RaceCourse" instance=ExtResource("10_fpv_gate")]
+position = Vector3(6, 50, -465)
+gate_type = 2
+
+[node name="Gate11" parent="Landmarks/RaceCourse" instance=ExtResource("10_fpv_gate")]
+position = Vector3(100, 5, -400)
+rotation_degrees = Vector3(0, -50, 0)
+
+[node name="Gate12" parent="Landmarks/RaceCourse" instance=ExtResource("10_fpv_gate")]
+position = Vector3(70, -25, -300)
+rotation_degrees = Vector3(0, -20, 0)
+gate_type = 2
 
 [node name="FlightHUD" parent="." instance=ExtResource("3_flighthud_scene")]
 

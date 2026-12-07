@@ -7,6 +7,16 @@ extends Control
 @onready var status_label: Label = %StatusLabel
 @onready var host_local_button: Button = %HostLocalButton
 @onready var join_local_button: Button = %JoinLocalButton
+@onready var ship_selector: OptionButton = %ShipSelector
+@onready var ship_preview_pivot: Node3D = %ShipPreviewPivot
+@onready var preview_gate: FPVGate = $BackdropViewport/SubViewport/PreviewGate
+@onready var ship_preview_name: Label = %ShipPreviewName
+@onready var ship_preview_description: Label = %ShipPreviewDescription
+@onready var ship_preview_models: Array[Node3D] = [
+	$ShipPreviewPanel/Margin/VBox/ShipPreviewViewportContainer/SubViewport/ShipPreviewPivot/ShipModel0,
+	$ShipPreviewPanel/Margin/VBox/ShipPreviewViewportContainer/SubViewport/ShipPreviewPivot/ShipModel1,
+	$ShipPreviewPanel/Margin/VBox/ShipPreviewViewportContainer/SubViewport/ShipPreviewPivot/ShipModel2
+]
 
 @onready var steam_container: VBoxContainer = %SteamContainer
 @onready var steam_status_label: Label = %SteamStatusLabel
@@ -16,13 +26,27 @@ extends Control
 @onready var join_selected_button: Button = %JoinSelectedButton
 @onready var invite_button: Button = %InviteButton
 @onready var settings_button: Button = %SettingsButton
+@onready var quit_button: Button = %BtnQuit
 @onready var settings_menu: SettingsMenu = $SettingsMenu
+
+const SHIP_NAMES: Array[String] = [
+	"Ship 1 - Red Panda",
+	"Ship 2 - Flamingo",
+	"Ship 3 - Frog"
+]
+const SHIP_DESCRIPTIONS: Array[String] = [
+	"A nimble multirole fighter.",
+	"A sleek interceptor built for quick passes.",
+	"A broad-winged craft with a distinctive profile."
+]
 
 
 func _ready() -> void:
 	host_local_button.pressed.connect(_on_host_local_pressed)
 	join_local_button.pressed.connect(_on_join_local_pressed)
 	settings_button.pressed.connect(_on_settings_pressed)
+	quit_button.pressed.connect(_on_quit_pressed)
+	ship_selector.item_selected.connect(_on_ship_selected)
 	settings_menu.closed.connect(_on_settings_closed)
 
 	host_steam_button.pressed.connect(_on_host_steam_pressed)
@@ -41,7 +65,15 @@ func _ready() -> void:
 		_update_steam_ui()
 
 	_configure_menu_focus()
+	var selected_ship_index: int = clampi(SettingsManager.selected_ship_index, 0, 2)
+	ship_selector.select(selected_ship_index)
+	_update_ship_preview(selected_ship_index)
 	host_local_button.grab_focus()
+
+
+func _process(delta: float) -> void:
+	ship_preview_pivot.rotate_y(0.45 * delta)
+	preview_gate.rotate_y(0.12 * delta)
 
 
 func _configure_menu_focus() -> void:
@@ -176,7 +208,30 @@ func _on_settings_pressed() -> void:
 
 
 func _on_settings_closed() -> void:
+	var selected_ship_index: int = clampi(SettingsManager.selected_ship_index, 0, 2)
+	ship_selector.select(selected_ship_index)
+	_update_ship_preview(selected_ship_index)
 	settings_button.grab_focus()
+
+
+func _on_ship_selected(index: int) -> void:
+	SettingsManager.set_selected_ship_index(index)
+	_update_ship_preview(index)
+
+
+func _update_ship_preview(index: int) -> void:
+	var selected_ship_index: int = clampi(index, 0, ship_preview_models.size() - 1)
+	for model_index: int in range(ship_preview_models.size()):
+		ship_preview_models[model_index].visible = model_index == selected_ship_index
+	ship_preview_name.text = SHIP_NAMES[selected_ship_index]
+	ship_preview_description.text = SHIP_DESCRIPTIONS[selected_ship_index]
+
+
+func _on_quit_pressed() -> void:
+	NetworkManager.disconnect_from_game()
+	multiplayer.multiplayer_peer = null
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().quit()
 
 
 func _on_steam_lobby_list_updated(lobbies: Array[Dictionary]) -> void:

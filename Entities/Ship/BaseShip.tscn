@@ -2,6 +2,9 @@
 
 [ext_resource type="Script" path="res://Entities/Ship/BaseShip.gd" id="1_baseship"]
 [ext_resource type="Shader" path="res://Assets/Shaders/shield_bubble.gdshader" id="2_shield_shader"]
+[ext_resource type="PackedScene" path="res://Assets/Models/ship_1.glb" id="3_ship_1"]
+[ext_resource type="PackedScene" path="res://Assets/Models/ship_2.glb" id="4_ship_2"]
+[ext_resource type="PackedScene" path="res://Assets/Models/ship_3.glb" id="5_ship_3"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_hull"]
 radius = 1.05
@@ -24,6 +27,8 @@ material = SubResource("StandardMaterial3D_hull")
 top_radius = 0.04
 bottom_radius = 0.55
 height = 1.8
+radial_segments = 64
+rings = 32
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cockpit"]
 albedo_color = Color(0.1, 0.25, 0.4, 1)
@@ -54,6 +59,8 @@ material = SubResource("StandardMaterial3D_thruster")
 top_radius = 0.42
 bottom_radius = 0.32
 height = 0.5
+radial_segments = 64
+rings = 24
 
 [sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_engine_trail"]
 direction = Vector3(0, 0, 1)
@@ -93,8 +100,8 @@ shader_parameter/emission_strength = 3.6
 material = SubResource("ShaderMaterial_shield_bubble")
 radius = 3.6
 height = 7.2
-radial_segments = 32
-rings = 20
+radial_segments = 48
+rings = 32
 
 [sub_resource type="Gradient" id="Gradient_damage_smoke"]
 offsets = PackedFloat32Array(0, 0.25, 1)
@@ -180,38 +187,94 @@ shape = SubResource("BoxShape3D_wing")
 
 [node name="VisualModel" type="Node3D" parent="."]
 
-[node name="Fuselage" type="MeshInstance3D" parent="VisualModel"]
-mesh = SubResource("BoxMesh_fuselage")
+[node name="ShipVariant0" type="Node3D" parent="VisualModel"]
 
-[node name="NoseCone" type="MeshInstance3D" parent="VisualModel"]
-transform = Transform3D(1, 0, 0, 0, -4.37114e-08, 1, 0, -1, -4.37114e-08, 0, 0, -2.9)
-mesh = SubResource("CylinderMesh_nose")
+[node name="Model" parent="VisualModel/ShipVariant0" instance=ExtResource("3_ship_1")]
+rotation_degrees = Vector3(0, 180, 0)
+scale = Vector3(0.55, 0.55, 0.55)
 
-[node name="Cockpit" type="MeshInstance3D" parent="VisualModel"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, -0.6)
-mesh = SubResource("BoxMesh_cockpit")
+[node name="CockpitCameraMount" type="Marker3D" parent="VisualModel/ShipVariant0"]
+position = Vector3(0, 0.62, -2.65)
 
-[node name="LeftWing" type="MeshInstance3D" parent="VisualModel"]
-transform = Transform3D(0.927184, 0, -0.374607, 0, 1, 0, 0.374607, 0, 0.927184, -1.75, -0.06, 0.65)
-mesh = SubResource("BoxMesh_wing")
+[node name="ChaseCameraMount" type="Marker3D" parent="VisualModel/ShipVariant0"]
+position = Vector3(0, 2.1, 7.0)
 
-[node name="RightWing" type="MeshInstance3D" parent="VisualModel"]
-transform = Transform3D(0.927184, 0, 0.374607, 0, 1, 0, -0.374607, 0, 0.927184, 1.75, -0.06, 0.65)
-mesh = SubResource("BoxMesh_wing")
+[node name="ThrusterMounts" type="Node3D" parent="VisualModel/ShipVariant0"]
+
+[node name="ThrusterMain" type="Marker3D" parent="VisualModel/ShipVariant0/ThrusterMounts"]
+position = Vector3(0, -0.05, 2.0)
+
+[node name="LaserMuzzles" type="Node3D" parent="VisualModel/ShipVariant0"]
+
+[node name="MuzzleLeft" type="Marker3D" parent="VisualModel/ShipVariant0/LaserMuzzles"]
+position = Vector3(-2.2, 0.03, -2.7)
+
+[node name="MuzzleRight" type="Marker3D" parent="VisualModel/ShipVariant0/LaserMuzzles"]
+position = Vector3(2.2, 0.03, -2.7)
+
+[node name="ShipVariant1" type="Node3D" parent="VisualModel"]
+visible = false
+
+[node name="Model" parent="VisualModel/ShipVariant1" instance=ExtResource("4_ship_2")]
+rotation_degrees = Vector3(0, 180, 0)
+scale = Vector3(0.55, 0.55, 0.55)
+
+[node name="CockpitCameraMount" type="Marker3D" parent="VisualModel/ShipVariant1"]
+position = Vector3(0, 0.62, -2.15)
+
+[node name="ChaseCameraMount" type="Marker3D" parent="VisualModel/ShipVariant1"]
+position = Vector3(0, 2.1, 6.4)
+
+[node name="ThrusterMounts" type="Node3D" parent="VisualModel/ShipVariant1"]
+
+[node name="ThrusterMain" type="Marker3D" parent="VisualModel/ShipVariant1/ThrusterMounts"]
+position = Vector3(0, -0.05, 1.85)
+
+[node name="LaserMuzzles" type="Node3D" parent="VisualModel/ShipVariant1"]
+
+[node name="MuzzleLeft" type="Marker3D" parent="VisualModel/ShipVariant1/LaserMuzzles"]
+position = Vector3(-2.35, 0.03, -2.15)
+
+[node name="MuzzleRight" type="Marker3D" parent="VisualModel/ShipVariant1/LaserMuzzles"]
+position = Vector3(2.35, 0.03, -2.15)
+
+[node name="ShipVariant2" type="Node3D" parent="VisualModel"]
+visible = false
+
+[node name="Model" parent="VisualModel/ShipVariant2" instance=ExtResource("5_ship_3")]
+rotation_degrees = Vector3(0, 180, 0)
+scale = Vector3(0.55, 0.55, 1.15)
+
+[node name="CockpitCameraMount" type="Marker3D" parent="VisualModel/ShipVariant2"]
+position = Vector3(0, 0.62, -1.55)
+
+[node name="ChaseCameraMount" type="Marker3D" parent="VisualModel/ShipVariant2"]
+position = Vector3(0, 2.1, 6.8)
+
+[node name="ThrusterMounts" type="Node3D" parent="VisualModel/ShipVariant2"]
+
+[node name="ThrusterMain" type="Marker3D" parent="VisualModel/ShipVariant2/ThrusterMounts"]
+position = Vector3(0, -0.05, 2.0)
+
+[node name="LaserMuzzles" type="Node3D" parent="VisualModel/ShipVariant2"]
+
+[node name="MuzzleLeft" type="Marker3D" parent="VisualModel/ShipVariant2/LaserMuzzles"]
+position = Vector3(-2.5, 0.03, -1.75)
+
+[node name="MuzzleRight" type="Marker3D" parent="VisualModel/ShipVariant2/LaserMuzzles"]
+position = Vector3(2.5, 0.03, -1.75)
 
 [node name="EngineThruster" type="MeshInstance3D" parent="VisualModel"]
-transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0, 0, 2.2)
+visible = false
 mesh = SubResource("CylinderMesh_thruster")
 
 [node name="EngineLight" type="OmniLight3D" parent="VisualModel"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2.5)
 light_color = Color(0.25, 0.85, 1, 1)
 light_energy = 2.0
 omni_range = 9.0
 omni_attenuation = 1.6
 
 [node name="EngineTrail" type="GPUParticles3D" parent="VisualModel"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2.3)
 amount = 140
 lifetime = 0.5
 local_coords = false
@@ -219,15 +282,12 @@ process_material = SubResource("ParticleProcessMaterial_engine_trail")
 draw_pass_1 = SubResource("SphereMesh_trail_particle")
 
 [node name="Camera3D" type="Camera3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, -2.8)
 current = false
-far = 4000.0
+far = 12000.0
 
-[node name="LeftMuzzle" type="Marker3D" parent="VisualModel"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.8, -0.1, -2.2)
-
-[node name="RightMuzzle" type="Marker3D" parent="VisualModel"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.8, -0.1, -2.2)
+[node name="ChaseCamera3D" type="Camera3D" parent="."]
+current = false
+far = 12000.0
 
 [node name="ShieldBubble" type="MeshInstance3D" parent="VisualModel"]
 transform = Transform3D(1.05, 0, 0, 0, 0.72, 0, 0, 0, 1.2, 0, 0, -0.35)

@@ -38,6 +38,9 @@ var gamepad_expo: float = DEFAULT_GAMEPAD_EXPO
 
 var base_fov: float = DEFAULT_BASE_FOV
 var camera_shake_scale: float = DEFAULT_CAMERA_SHAKE_SCALE
+var selected_ship_index: int = 0:
+	set(value):
+		selected_ship_index = clampi(value, 0, 2)
 
 
 func _ready() -> void:
@@ -62,6 +65,7 @@ func reset_to_defaults() -> void:
 
 	base_fov = DEFAULT_BASE_FOV
 	camera_shake_scale = DEFAULT_CAMERA_SHAKE_SCALE
+	selected_ship_index = 0
 
 	save_settings()
 
@@ -93,8 +97,14 @@ func load_settings() -> void:
 
 	base_fov = _read_float(config, "display", "base_fov", DEFAULT_BASE_FOV, 60.0, 110.0)
 	camera_shake_scale = _read_float(config, "display", "camera_shake_scale", DEFAULT_CAMERA_SHAKE_SCALE, 0.0, 2.0)
+	selected_ship_index = _read_int(config, "ship", "selected_ship_index", 0, 0, 2)
 
 	settings_changed.emit()
+
+
+func set_selected_ship_index(index: int) -> void:
+	selected_ship_index = clampi(index, 0, 2)
+	save_settings()
 
 
 func save_settings() -> void:
@@ -117,6 +127,7 @@ func save_settings() -> void:
 
 	config.set_value("display", "base_fov", base_fov)
 	config.set_value("display", "camera_shake_scale", camera_shake_scale)
+	config.set_value("ship", "selected_ship_index", clampi(selected_ship_index, 0, 2))
 
 	var err: Error = config.save(SAVE_PATH)
 	if err != OK:
@@ -144,3 +155,17 @@ func _read_float(
 	if typeof(value) != TYPE_FLOAT and typeof(value) != TYPE_INT:
 		return default_value
 	return clampf(float(value), minimum, maximum)
+
+
+func _read_int(
+	config: ConfigFile,
+	section: String,
+	key: String,
+	default_value: int,
+	minimum: int,
+	maximum: int
+) -> int:
+	var value: Variant = config.get_value(section, key, default_value)
+	if typeof(value) != TYPE_INT:
+		return default_value
+	return clampi(int(value), minimum, maximum)

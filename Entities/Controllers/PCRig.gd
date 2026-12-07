@@ -49,9 +49,13 @@ func _ready() -> void:
 	_setup_space_dust()
 
 	if target_ship:
+		var selected_ship_index: int = clampi(SettingsManager.selected_ship_index, 0, 2)
 		var peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
 		target_ship.owner_peer_id = peer_id
 		target_ship.set_multiplayer_authority(peer_id)
+		target_ship.set_selected_ship_index(selected_ship_index)
+		if multiplayer.has_multiplayer_peer():
+			target_ship.sync_ship_selection.rpc(selected_ship_index)
 
 		if not multiplayer.has_multiplayer_peer() or peer_id == 1 or target_ship.is_multiplayer_authority():
 			target_ship.set_as_local_player(true)
@@ -130,6 +134,18 @@ func set_controls_paused(paused: bool) -> void:
 		_virtual_mouse_stick = Vector2.ZERO
 
 
+func _apply_test_damage() -> void:
+	if target_ship == null:
+		return
+	if multiplayer.has_multiplayer_peer():
+		if multiplayer.is_server():
+			target_ship.apply_damage(25.0)
+		else:
+			target_ship._request_test_damage.rpc_id(1, 25.0)
+	else:
+		target_ship.apply_damage(25.0)
+
+
 func _input(event: InputEvent) -> void:
 	if _controls_paused or _is_menu_open():
 		return
@@ -139,6 +155,10 @@ func _input(event: InputEvent) -> void:
 		if key_event.pressed and not key_event.echo:
 			if key_event.keycode == KEY_M:
 				set_mouse_flight_enabled(not mouse_flight_enabled)
+				get_viewport().set_input_as_handled()
+				return
+			if key_event.keycode == KEY_K:
+				_apply_test_damage()
 				get_viewport().set_input_as_handled()
 				return
 

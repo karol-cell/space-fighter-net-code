@@ -23,13 +23,16 @@ signal damage_taken(is_shield_hit: bool, hull_hit: bool)
 @export_group("Health & Shields")
 @export var max_hull: float = 100.0
 @export var max_shield: float = 100.0
-@export var shield_regen_rate: float = 15.0
-@export var shield_regen_delay: float = 3.5
+@export var shield_regen_rate: float = 3.0
+@export var shield_regen_delay: float = 4.0
 
 @export_group("Weapon System")
 @export var fire_cooldown: float = 0.16
 @export var laser_range: float = 450.0
 @export var laser_damage: float = 18.0
+
+@export_group("Camera")
+@export var use_chase_camera: bool = false
 
 var throttle_input: float = 0.0
 var strafe_input: Vector2 = Vector2.ZERO
@@ -49,16 +52,19 @@ var _collision_damage_cooldown: float = 0.0
 var _spawn_transform: Transform3D = Transform3D.IDENTITY
 var _hit_flash_tween: Tween = null
 var _is_hit_flashing: bool = false
+var _is_local_player: bool = false
 var _original_material_overrides: Dictionary = {}
 var _shield_material: ShaderMaterial = null
 var _shield_flare_tween: Tween = null
 var _prev_replicated_hull: float = 100.0
 var _prev_replicated_shield: float = 100.0
 var _last_hit_effect_time_ms: int = 0
+var selected_ship_index: int = 0
 
-@onready var left_muzzle: Marker3D = $VisualModel/LeftMuzzle
-@onready var right_muzzle: Marker3D = $VisualModel/RightMuzzle
-@onready var camera_3d: Camera3D = $Camera3D
+var left_muzzle: Marker3D = null
+var right_muzzle: Marker3D = null
+@onready var cockpit_camera_3d: Camera3D = $Camera3D
+@onready var chase_camera_3d: Camera3D = $ChaseCamera3D
 @onready var collision_shape: CollisionShape3D = $CollisionShape3D
 @onready var visual_model: Node3D = $VisualModel
 @onready var engine_light: OmniLight3D = $VisualModel/EngineLight if has_node("VisualModel/EngineLight") else null
@@ -68,13 +74,19 @@ var _last_hit_effect_time_ms: int = 0
 @onready var damage_smoke: GPUParticles3D = $VisualModel/DamageSmoke if has_node("VisualModel/DamageSmoke") else null
 @onready var damage_sparks: GPUParticles3D = $VisualModel/DamageSparks if has_node("VisualModel/DamageSparks") else null
 
+var camera_3d: Camera3D:
+	get:
+		return chase_camera_3d if use_chase_camera else cockpit_camera_3d
+
 
 func _ready() -> void:
+	add_to_group("base_ship")
 	current_hull = max_hull
 	current_shield = max_shield
 	_prev_replicated_hull = current_hull
 	_prev_replicated_shield = current_shield
 	_spawn_transform = global_transform
+	_apply_ship_variant(SettingsManager.selected_ship_index)
 
 	if shield_bubble:
 		var base_shield_mat: Material = shield_bubble.get_active_material(0)
@@ -87,12 +99,253 @@ func _ready() -> void:
 	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 
+func set_selected_ship_index(index: int) -> void:
+	_apply_ship_variant(index)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func sync_ship_selection(index: int) -> void:
+	_apply_ship_variant(index)
+
+
+func _apply_ship_variant(index: int) -> void:
+	selected_ship_index = clampi(index, 0, 2)
+	var active_variant: Node3D = null
+	for variant_index: int in range(3):
+		var variant: Node3D = get_node_or_null(
+			"VisualModel/ShipVariant%d" % variant_index
+		) as Node3D
+		if variant == null:
+			push_error("Missing ship variant container: ShipVariant%d" % variant_index)
+			return
+		variant.visible = variant_index == selected_ship_index
+		if variant_index == selected_ship_index:
+			active_variant = variant
+
+	if active_variant == null:
+		return
+
+	left_muzzle = active_variant.get_node_or_null("LaserMuzzles/MuzzleLeft") as Marker3D
+	right_muzzle = active_variant.get_node_or_null("LaserMuzzles/MuzzleRight") as Marker3D
+	var camera_mount: Marker3D = active_variant.get_node_or_null(
+		"CockpitCameraMount"
+	) as Marker3D
+	var chase_mount: Marker3D = active_variant.get_node_or_null(
+		"ChaseCameraMount"
+	) as Marker3D
+	var thruster_mount: Marker3D = active_variant.get_node_or_null(
+		"ThrusterMounts/ThrusterMain"
+	) as Marker3D
+	if (
+		left_muzzle == null
+		or right_muzzle == null
+		or camera_mount == null
+		or chase_mount == null
+		or thruster_mount == null
+	):
+		push_error("ShipVariant%d is missing a required Marker3D mount." % selected_ship_index)
+		return
+
+	cockpit_camera_3d.global_transform = camera_mount.global_transform
+	chase_camera_3d.global_transform = chase_mount.global_transform
+	_update_camera_mode()
+	_attach_effect_to_mount(engine_trail, thruster_mount)
+	_attach_effect_to_mount(engine_light, thruster_mount)
+	_attach_effect_to_mount(engine_thruster, thruster_mount)
+	if engine_thruster:
+		engine_thruster.rotation_degrees.x = 90.0
+
+
+func _attach_effect_to_mount(effect: Node3D, mount: Marker3D) -> void:
+	if effect == null or effect.get_parent() == mount:
+		return
+	effect.reparent(mount, false)
+	effect.transform = Transform3D.IDENTITY
+
+
+func set_chase_camera_enabled(enabled: bool) -> void:
+	use_chase_camera = enabled
+	_update_camera_mode()
+
+
+func _update_camera_mode() -> void:
+	if not is_node_ready():
+		return
+	cockpit_camera_3d.current = _is_local_player and not use_chase_camera
+	chase_camera_3d.current = _is_local_player and use_chase_camera
+	if _is_local_player:
+		camera_3d.make_current()
+
+
+func _build_detailed_visual_model() -> void:
+	var hull_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hull_mat.albedo_color = Color(0.48, 0.58, 0.68, 1.0)
+	hull_mat.metallic = 0.78
+	hull_mat.roughness = 0.28
+
+	var dark_hull_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dark_hull_mat.albedo_color = Color(0.09, 0.13, 0.18, 1.0)
+	dark_hull_mat.metallic = 0.82
+	dark_hull_mat.roughness = 0.22
+
+	var canopy_mat: StandardMaterial3D = StandardMaterial3D.new()
+	canopy_mat.albedo_color = Color(0.025, 0.16, 0.28, 0.92)
+	canopy_mat.metallic = 0.42
+	canopy_mat.roughness = 0.08
+	canopy_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	var fuselage: MeshInstance3D = $VisualModel/Fuselage
+	var fuselage_mesh: SphereMesh = SphereMesh.new()
+	fuselage_mesh.radius = 0.72
+	fuselage_mesh.height = 4.8
+	fuselage_mesh.radial_segments = 64
+	fuselage_mesh.rings = 32
+	fuselage.mesh = fuselage_mesh
+	fuselage.material_override = hull_mat
+	fuselage.scale = Vector3(0.82, 0.64, 1.0)
+
+	var nose: MeshInstance3D = $VisualModel/NoseCone
+	var nose_mesh: CylinderMesh = nose.mesh as CylinderMesh
+	if nose_mesh:
+		nose_mesh.radial_segments = 64
+		nose_mesh.rings = 32
+	nose.material_override = hull_mat
+
+	var cockpit: MeshInstance3D = $VisualModel/Cockpit
+	var canopy_mesh: SphereMesh = SphereMesh.new()
+	canopy_mesh.radius = 0.62
+	canopy_mesh.height = 1.55
+	canopy_mesh.radial_segments = 48
+	canopy_mesh.rings = 24
+	cockpit.mesh = canopy_mesh
+	cockpit.material_override = canopy_mat
+	cockpit.scale = Vector3(0.82, 0.42, 1.0)
+
+	var left_wing: MeshInstance3D = $VisualModel/LeftWing
+	var right_wing: MeshInstance3D = $VisualModel/RightWing
+	left_wing.mesh = _build_sculpted_wing(-1.0)
+	right_wing.mesh = _build_sculpted_wing(1.0)
+	left_wing.material_override = hull_mat
+	right_wing.material_override = hull_mat
+
+	var thruster_mesh: CylinderMesh = engine_thruster.mesh as CylinderMesh
+	if thruster_mesh:
+		thruster_mesh.radial_segments = 64
+		thruster_mesh.rings = 24
+
+	_add_engine_nacelle(Vector3(-0.82, -0.08, 1.55), -1.0, hull_mat, dark_hull_mat)
+	_add_engine_nacelle(Vector3(0.82, -0.08, 1.55), 1.0, hull_mat, dark_hull_mat)
+	_add_hull_trim(hull_mat)
+	_add_navigation_lights()
+
+
+func _build_sculpted_wing(side: float) -> ArrayMesh:
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var root_x: float = side * 0.42
+	var tip_x: float = side * 3.55
+	var mid_x: float = side * 2.25
+	var upper: float = 0.12
+	var lower: float = -0.12
+	var a: Vector3 = Vector3(root_x, upper, -0.95)
+	var b: Vector3 = Vector3(root_x, upper, 1.55)
+	var c: Vector3 = Vector3(mid_x, upper, 1.28)
+	var d: Vector3 = Vector3(tip_x, upper, 0.55)
+	var e: Vector3 = Vector3(tip_x, upper, -0.18)
+	var f: Vector3 = Vector3(root_x, lower, -0.95)
+	var g: Vector3 = Vector3(root_x, lower, 1.55)
+	var h: Vector3 = Vector3(mid_x, lower, 1.28)
+	var i: Vector3 = Vector3(tip_x, lower, 0.55)
+	var j: Vector3 = Vector3(tip_x, lower, -0.18)
+	var top_points: Array[Vector3] = [a, b, c, d, e]
+	var bottom_points: Array[Vector3] = [j, i, h, g, f]
+	for index: int in range(top_points.size() - 1):
+		_add_quad(st, top_points[index], top_points[index + 1], bottom_points[index + 1], bottom_points[index])
+	_add_quad(st, a, f, g, b)
+	_add_quad(st, e, j, i, d)
+	st.generate_normals()
+	return st.commit()
+
+
+func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	for vertex: Vector3 in [a, b, c, a, c, d]:
+		st.set_normal((vertex - Vector3.ZERO).normalized())
+		st.set_uv(Vector2(0.0, 0.0))
+		st.add_vertex(vertex)
+
+
+func _add_engine_nacelle(position: Vector3, side: float, hull_mat: StandardMaterial3D, dark_mat: StandardMaterial3D) -> void:
+	var nacelle: MeshInstance3D = MeshInstance3D.new()
+	nacelle.name = "EngineNacelle%s" % ("L" if side < 0.0 else "R")
+	var nacelle_mesh: CylinderMesh = CylinderMesh.new()
+	nacelle_mesh.top_radius = 0.44
+	nacelle_mesh.bottom_radius = 0.34
+	nacelle_mesh.height = 1.55
+	nacelle_mesh.radial_segments = 64
+	nacelle_mesh.rings = 24
+	nacelle.mesh = nacelle_mesh
+	nacelle.material_override = hull_mat
+	nacelle.transform = Transform3D.IDENTITY
+	nacelle.position = position
+	nacelle.rotation_degrees.x = 90.0
+	visual_model.add_child(nacelle)
+
+	var nozzle: MeshInstance3D = MeshInstance3D.new()
+	nozzle.name = "ThrusterCone%s" % ("L" if side < 0.0 else "R")
+	var nozzle_mesh: CylinderMesh = CylinderMesh.new()
+	nozzle_mesh.top_radius = 0.12
+	nozzle_mesh.bottom_radius = 0.38
+	nozzle_mesh.height = 0.62
+	nozzle_mesh.radial_segments = 64
+	nozzle_mesh.rings = 24
+	nozzle.mesh = nozzle_mesh
+	nozzle.material_override = dark_mat
+	nozzle.position = position + Vector3(0.0, 0.0, 1.0)
+	nozzle.rotation_degrees.x = 90.0
+	visual_model.add_child(nozzle)
+
+
+func _add_hull_trim(hull_mat: StandardMaterial3D) -> void:
+	var trim_mat: StandardMaterial3D = StandardMaterial3D.new()
+	trim_mat.albedo_color = Color(0.16, 0.78, 0.96, 1.0)
+	trim_mat.emission_enabled = true
+	trim_mat.emission = Color(0.16, 0.78, 0.96, 1.0)
+	trim_mat.emission_energy_multiplier = 3.0
+	for side: float in [-1.0, 1.0]:
+		var trim: MeshInstance3D = MeshInstance3D.new()
+		trim.name = "HullTrim"
+		var strip: BoxMesh = BoxMesh.new()
+		strip.size = Vector3(0.12, 0.08, 2.25)
+		trim.mesh = strip
+		trim.material_override = trim_mat
+		trim.position = Vector3(side * 0.72, -0.18, 0.15)
+		visual_model.add_child(trim)
+
+
+func _add_navigation_lights() -> void:
+	var nav_colors: Array[Color] = [Color(1.0, 0.12, 0.08), Color(0.12, 0.55, 1.0)]
+	for index: int in range(2):
+		var light_mesh: MeshInstance3D = MeshInstance3D.new()
+		light_mesh.name = "NavigationLight"
+		var sphere: SphereMesh = SphereMesh.new()
+		sphere.radius = 0.12
+		sphere.height = 0.24
+		sphere.radial_segments = 24
+		sphere.rings = 12
+		light_mesh.mesh = sphere
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.albedo_color = nav_colors[index]
+		mat.emission_enabled = true
+		mat.emission = nav_colors[index]
+		mat.emission_energy_multiplier = 6.0
+		light_mesh.material_override = mat
+		light_mesh.position = Vector3(-3.35 if index == 0 else 3.35, 0.05, 0.55)
+		visual_model.add_child(light_mesh)
+
+
 func set_as_local_player(is_local: bool) -> void:
-	var cam: Camera3D = get_node_or_null("Camera3D") as Camera3D
-	if cam:
-		cam.current = is_local
-		if is_local:
-			cam.make_current()
+	_is_local_player = is_local
+	_update_camera_mode()
 
 
 func _physics_process(delta: float) -> void:
@@ -161,6 +414,8 @@ func _update_engine_vfx(delta: float) -> void:
 			engine_light.visible = false
 		if engine_trail:
 			engine_trail.emitting = false
+		if engine_thruster:
+			engine_thruster.visible = false
 		return
 
 	var forward_speed: float = maxf(0.0, velocity.dot(-global_transform.basis.z))
@@ -175,6 +430,10 @@ func _update_engine_vfx(delta: float) -> void:
 		engine_light.visible = true
 		var target_energy: float = lerpf(0.6, 3.8, clampf(activity / 1.6, 0.0, 1.0))
 		engine_light.light_energy = lerpf(engine_light.light_energy, target_energy, clampf(10.0 * delta, 0.0, 1.0))
+
+	if engine_thruster:
+		engine_thruster.visible = true
+		engine_thruster.scale = Vector3.ONE * (0.65 + activity * 0.25)
 
 	if engine_trail:
 		engine_trail.emitting = true
@@ -446,6 +705,53 @@ func apply_damage(amount: float, attacker_peer_id: int = 0, hit_pos: Vector3 = V
 		_respawn_authoritative.call_deferred(attacker_peer_id)
 
 
+func recharge_shield(amount: float) -> void:
+	if amount <= 0.0 or is_dead:
+		return
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+	current_shield = clampf(current_shield + amount, 0.0, max_shield)
+	_emit_health_changed_and_sync()
+
+
+func heal_hull(amount: float) -> void:
+	if amount <= 0.0 or is_dead:
+		return
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+	current_hull = clampf(current_hull + amount, 0.0, max_hull)
+	_emit_health_changed_and_sync()
+
+
+func repair_hull(amount: float) -> void:
+	heal_hull(amount)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_test_damage(amount: float) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if multiplayer.has_multiplayer_peer() and owner_peer_id != sender_id:
+		return
+	apply_damage(amount, 0, global_position)
+
+
+func _emit_health_changed_and_sync() -> void:
+	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
+	if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		_sync_gate_health.rpc(current_hull, current_shield)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _sync_gate_health(hull: float, shield: float) -> void:
+	if multiplayer.is_server() or multiplayer.get_remote_sender_id() != 1:
+		return
+	current_hull = clampf(hull, 0.0, max_hull)
+	current_shield = clampf(shield, 0.0, max_shield)
+	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
+
+
 @rpc("authority", "call_local", "unreliable")
 func _spawn_hit_effect(hit_pos: Vector3, is_shield_hit: bool, hull_hit: bool = false) -> void:
 	_last_hit_effect_time_ms = Time.get_ticks_msec()
@@ -498,28 +804,31 @@ func _spawn_hit_effect(hit_pos: Vector3, is_shield_hit: bool, hull_hit: bool = f
 
 	if not _is_hit_flashing:
 		_original_material_overrides.clear()
-		for child in visual_model.get_children():
-			if child is MeshInstance3D and child != shield_bubble:
-				var mesh_node: MeshInstance3D = child as MeshInstance3D
+	var model_meshes: Array[Node] = visual_model.find_children("*", "MeshInstance3D", true, false)
+	if not _is_hit_flashing:
+		for mesh_node_value: Node in model_meshes:
+			var mesh_node: MeshInstance3D = mesh_node_value as MeshInstance3D
+			if mesh_node != shield_bubble:
 				_original_material_overrides[mesh_node] = mesh_node.material_override
 		_is_hit_flashing = true
 
 	var flash_color: Color = Color(0.15, 0.85, 1.0, 1.0) if (is_shield_hit and not hull_hit) else Color(1.0, 0.3, 0.08, 1.0)
-	for child in visual_model.get_children():
-		if child is MeshInstance3D and child != shield_bubble:
-			var mesh_node: MeshInstance3D = child as MeshInstance3D
-			var base_mat: Material = _original_material_overrides.get(mesh_node, null) as Material
-			if base_mat == null and mesh_node.mesh != null:
-				base_mat = mesh_node.mesh.surface_get_material(0)
-			var flash_mat: StandardMaterial3D
-			if base_mat is StandardMaterial3D:
-				flash_mat = (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-			else:
-				flash_mat = StandardMaterial3D.new()
-			flash_mat.emission_enabled = true
-			flash_mat.emission = flash_color
-			flash_mat.emission_energy_multiplier = 3.5
-			mesh_node.material_override = flash_mat
+	for mesh_node_value: Node in model_meshes:
+		var mesh_node: MeshInstance3D = mesh_node_value as MeshInstance3D
+		if mesh_node == shield_bubble:
+			continue
+		var base_mat: Material = _original_material_overrides.get(mesh_node, null) as Material
+		if base_mat == null and mesh_node.mesh != null:
+			base_mat = mesh_node.mesh.surface_get_material(0)
+		var flash_mat: StandardMaterial3D
+		if base_mat is StandardMaterial3D:
+			flash_mat = (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+		else:
+			flash_mat = StandardMaterial3D.new()
+		flash_mat.emission_enabled = true
+		flash_mat.emission = flash_color
+		flash_mat.emission_energy_multiplier = 3.5
+		mesh_node.material_override = flash_mat
 
 	if _hit_flash_tween and _hit_flash_tween.is_valid():
 		_hit_flash_tween.kill()

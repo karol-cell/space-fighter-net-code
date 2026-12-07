@@ -1,0 +1,59 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://Entities/Course/FPVGate.gd" id="1_gate_script"]
+[ext_resource type="PackedScene" path="res://Assets/Models/fpv_gate.glb" id="2_gate_model"]
+
+[sub_resource type="TorusMesh" id="TorusMesh_neon_ring"]
+inner_radius = 6.65
+outer_radius = 6.85
+rings = 32
+ring_segments = 12
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_gate_trigger"]
+radius = 6.8
+height = 4.0
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_gate_rim_top"]
+size = Vector3(6.4, 3.2, 3.2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_gate_rim_side"]
+size = Vector3(3.2, 6.4, 3.2)
+
+[node name="FPVGate" type="Area3D"]
+collision_layer = 0
+collision_mask = 4294967295
+monitoring = true
+monitorable = true
+script = ExtResource("1_gate_script")
+
+[node name="GateModel" parent="." instance=ExtResource("2_gate_model")]
+rotation_degrees = Vector3(0, 0, 0)
+scale = Vector3(10.0, 10.0, 10.0)
+
+[node name="InnerNeonRing" type="MeshInstance3D" parent="."]
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("TorusMesh_neon_ring")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+rotation_degrees = Vector3(90, 0, 0)
+shape = SubResource("CylinderShape3D_gate_trigger")
+
+[node name="RimColliders" type="StaticBody3D" parent="."]
+collision_layer = 1
+collision_mask = 0
+
+[node name="TopRim" type="CollisionShape3D" parent="RimColliders"]
+position = Vector3(0, 8.0, 0)
+shape = SubResource("BoxShape3D_gate_rim_top")
+
+[node name="BottomRim" type="CollisionShape3D" parent="RimColliders"]
+position = Vector3(0, -8.0, 0)
+shape = SubResource("BoxShape3D_gate_rim_top")
+
+[node name="LeftRim" type="CollisionShape3D" parent="RimColliders"]
+position = Vector3(-8.0, 0, 0)
+shape = SubResource("BoxShape3D_gate_rim_side")
+
+[node name="RightRim" type="CollisionShape3D" parent="RimColliders"]
+position = Vector3(8.0, 0, 0)
+shape = SubResource("BoxShape3D_gate_rim_side")

@@ -26,6 +26,10 @@ NetworkManager="*res://Network/NetworkManager.gd"
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
+[gui]
+
+theme/custom="res://UI/SciFiTheme.tres"
+
 [input]
 
 ui_accept={

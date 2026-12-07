@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://UI/SettingsMenu.gd" id="1_settings_menu"]
+[ext_resource type="Theme" path="res://UI/SciFiTheme.tres" id="2_theme"]
 
 [node name="SettingsMenu" type="Control"]
 visible = false
@@ -12,6 +13,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 0
 script = ExtResource("1_settings_menu")
+theme = ExtResource("2_theme")
 
 [node name="Dimmer" type="ColorRect" parent="."]
 layout_mode = 1

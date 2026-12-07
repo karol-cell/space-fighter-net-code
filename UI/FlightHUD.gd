@@ -17,8 +17,10 @@ extends CanvasLayer
 @onready var hitmarker: Control = $CrosshairCenter/Hitmarker
 @onready var scoreboard_label: Label = $TopRightContainer/ScoreboardLabel
 @onready var damage_vignette: ColorRect = $DamageVignette if has_node("DamageVignette") else null
+@onready var gate_feedback_label: Label = $GateFeedbackLabel if has_node("GateFeedbackLabel") else null
 
 var _damage_vignette_tween: Tween = null
+var _gate_feedback_tween: Tween = null
 
 
 func _ready() -> void:
@@ -97,6 +99,20 @@ func update_control_mode(mouse_flight_enabled: bool) -> void:
 		else:
 			control_mode_label.text = "CTRL: KEYBOARD [M]"
 			control_mode_label.modulate = Color(0.6, 0.7, 0.8, 0.7)
+
+
+func show_gate_feedback(message: String, color: Color) -> void:
+	if not is_instance_valid(gate_feedback_label):
+		return
+	gate_feedback_label.text = message
+	gate_feedback_label.modulate = Color(color.r, color.g, color.b, 1.0)
+	gate_feedback_label.visible = true
+	if _gate_feedback_tween and _gate_feedback_tween.is_valid():
+		_gate_feedback_tween.kill()
+	_gate_feedback_tween = create_tween()
+	_gate_feedback_tween.tween_property(gate_feedback_label, "modulate:a", 1.0, 0.08)
+	_gate_feedback_tween.tween_interval(1.2)
+	_gate_feedback_tween.tween_property(gate_feedback_label, "modulate:a", 0.0, 0.35)
 
 
 func _process(_delta: float) -> void:
