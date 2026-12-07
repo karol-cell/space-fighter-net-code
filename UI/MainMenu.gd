@@ -12,6 +12,16 @@ extends Control
 @onready var preview_gate: FPVGate = $BackdropViewport/SubViewport/PreviewGate
 @onready var ship_preview_name: Label = %ShipPreviewName
 @onready var ship_preview_description: Label = %ShipPreviewDescription
+@onready var ship_stat_bars: Array[ProgressBar] = [
+	%AgilityBar as ProgressBar,
+	%SpeedBar as ProgressBar,
+	%DurabilityBar as ProgressBar
+]
+@onready var ship_stat_values: Array[Label] = [
+	%AgilityValue as Label,
+	%SpeedValue as Label,
+	%DurabilityValue as Label
+]
 @onready var ship_preview_models: Array[Node3D] = [
 	$ShipPreviewPanel/Margin/VBox/ShipPreviewViewportContainer/SubViewport/ShipPreviewPivot/ShipModel0,
 	$ShipPreviewPanel/Margin/VBox/ShipPreviewViewportContainer/SubViewport/ShipPreviewPivot/ShipModel1,
@@ -29,16 +39,8 @@ extends Control
 @onready var quit_button: Button = %BtnQuit
 @onready var settings_menu: SettingsMenu = $SettingsMenu
 
-const SHIP_NAMES: Array[String] = [
-	"Ship 1 - Red Panda",
-	"Ship 2 - Flamingo",
-	"Ship 3 - Frog"
-]
-const SHIP_DESCRIPTIONS: Array[String] = [
-	"A nimble multirole fighter.",
-	"A sleek interceptor built for quick passes.",
-	"A broad-winged craft with a distinctive profile."
-]
+var _ship_stats_tween: Tween = null
+var _displayed_stat_values: Array[float] = [0.0, 0.0, 0.0]
 
 
 func _ready() -> void:
@@ -66,6 +68,10 @@ func _ready() -> void:
 
 	_configure_menu_focus()
 	var selected_ship_index: int = clampi(SettingsManager.selected_ship_index, 0, 2)
+	ship_selector.clear()
+	for ship_index: int in range(SettingsManager.SHIP_ARCHETYPE_COUNT):
+		var archetype: ShipArchetype = SettingsManager.get_ship_archetype(ship_index)
+		ship_selector.add_item("Ship %d - %s" % [ship_index + 1, archetype.display_name])
 	ship_selector.select(selected_ship_index)
 	_update_ship_preview(selected_ship_index)
 	host_local_button.grab_focus()
@@ -221,10 +227,58 @@ func _on_ship_selected(index: int) -> void:
 
 func _update_ship_preview(index: int) -> void:
 	var selected_ship_index: int = clampi(index, 0, ship_preview_models.size() - 1)
+	var archetype: ShipArchetype = SettingsManager.get_ship_archetype(selected_ship_index)
 	for model_index: int in range(ship_preview_models.size()):
 		ship_preview_models[model_index].visible = model_index == selected_ship_index
-	ship_preview_name.text = SHIP_NAMES[selected_ship_index]
-	ship_preview_description.text = SHIP_DESCRIPTIONS[selected_ship_index]
+	ship_preview_name.text = "SHIP %d // %s" % [
+		selected_ship_index + 1,
+		archetype.display_name
+	]
+	ship_preview_description.text = archetype.role_description
+
+	if _ship_stats_tween and _ship_stats_tween.is_valid():
+		_ship_stats_tween.kill()
+	var ratings: Array[int] = [
+		archetype.agility_rating,
+		archetype.speed_rating,
+		archetype.durability_rating
+	]
+	_ship_stats_tween = create_tween().set_parallel(true)
+	for stat_index: int in range(ship_stat_bars.size()):
+		_ship_stats_tween.tween_property(
+			ship_stat_bars[stat_index],
+			"value",
+			float(ratings[stat_index]),
+			0.35
+		).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_ship_stats_tween.tween_method(
+			Callable(self, "_update_stat_value_label").bind(
+				stat_index,
+				archetype.max_hull,
+				archetype.max_shield
+			),
+			_displayed_stat_values[stat_index],
+			float(ratings[stat_index]),
+			0.35
+		).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+func _update_stat_value_label(
+	value: float,
+	stat_index: int,
+	max_hull: float,
+	max_shield: float
+) -> void:
+	_displayed_stat_values[stat_index] = value
+	var rating: int = roundi(value)
+	if stat_index == 2:
+		ship_stat_values[stat_index].text = "%d / 10 (%0.0f HP / %0.0f SHD)" % [
+			rating,
+			max_hull,
+			max_shield
+		]
+	else:
+		ship_stat_values[stat_index].text = "%d / 10" % rating
 
 
 func _on_quit_pressed() -> void:

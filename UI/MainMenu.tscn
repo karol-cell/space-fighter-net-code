@@ -96,21 +96,14 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(210, 42)
 layout_mode = 2
 size_flags_horizontal = 3
-item_count = 3
-popup/item_0/text = "Ship 1 - Red Panda"
-popup/item_0/id = 0
-popup/item_1/text = "Ship 2 - Flamingo"
-popup/item_1/id = 1
-popup/item_2/text = "Ship 3 - Frog"
-popup/item_2/id = 2
 
 [node name="ShipPreviewPanel" type="PanelContainer" parent="."]
 layout_mode = 1
 anchors_preset = 0
 offset_left = 56.0
-offset_top = 310.0
+offset_top = 296.0
 offset_right = 520.0
-offset_bottom = 670.0
+offset_bottom = 696.0
 
 [node name="Margin" type="MarginContainer" parent="ShipPreviewPanel"]
 layout_mode = 2
@@ -121,11 +114,11 @@ theme_override_constants/margin_bottom = 14
 
 [node name="VBox" type="VBoxContainer" parent="ShipPreviewPanel/Margin"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
 [node name="ShipPreviewViewportContainer" type="SubViewportContainer" parent="ShipPreviewPanel/Margin/VBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(420, 250)
+custom_minimum_size = Vector2(420, 160)
 layout_mode = 2
 stretch = true
 
@@ -172,14 +165,105 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.38, 0.88, 1, 1)
 theme_override_font_sizes/font_size = 18
-text = "Ship 1 - Red Panda"
+text = "SHIP 1 // INTERCEPTOR"
 
 [node name="ShipPreviewDescription" type="Label" parent="ShipPreviewPanel/Margin/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.72, 0.82, 0.92, 1)
 theme_override_font_sizes/font_size = 12
-text = "A nimble multirole fighter."
+text = "Ultra-Agile Dogfighter"
+
+[node name="StatsHeader" type="Label" parent="ShipPreviewPanel/Margin/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.38, 0.88, 1, 1)
+theme_override_font_sizes/font_size = 12
+text = "COMBAT PROFILE"
+
+[node name="StatsRows" type="VBoxContainer" parent="ShipPreviewPanel/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="AgilityRow" type="HBoxContainer" parent="ShipPreviewPanel/Margin/VBox/StatsRows"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="AgilityLabel" type="Label" parent="ShipPreviewPanel/Margin/VBox/StatsRows/AgilityRow"]
+custom_minimum_size = Vector2(82, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72, 0.82, 0.92, 1)
+text = "AGILITY"
+
+[node name="AgilityBar" type="ProgressBar" parent="ShipPreviewPanel/Margin/VBox/StatsRows/AgilityRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 16)
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 0.0
+max_value = 10.0
+show_percentage = false
+
+[node name="AgilityValue" type="Label" parent="ShipPreviewPanel/Margin/VBox/StatsRows/AgilityRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(72, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.38, 0.88, 1, 1)
+text = "0 / 10"
+horizontal_alignment = 2
+
+[node name="SpeedRow" type="HBoxContainer" parent="ShipPreviewPanel/Margin/VBox/StatsRows"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SpeedLabel" type="Label" parent="ShipPreviewPanel/Margin/VBox/StatsRows/SpeedRow"]
+custom_minimum_size = Vector2(82, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72, 0.82, 0.92, 1)
+text = "SPEED"
+
+[node name="SpeedBar" type="ProgressBar" parent="ShipPreviewPanel/Margin/VBox/StatsRows/SpeedRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 16)
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 0.0
+max_value = 10.0
+show_percentage = false
+
+[node name="SpeedValue" type="Label" parent="ShipPreviewPanel/Margin/VBox/StatsRows/SpeedRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(72, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.38, 0.88, 1, 1)
+text = "0 / 10"
+horizontal_alignment = 2
+
+[node name="DurabilityRow" type="HBoxContainer" parent="ShipPreviewPanel/Margin/VBox/StatsRows"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DurabilityLabel" type="Label" parent="ShipPreviewPanel/Margin/VBox/StatsRows/DurabilityRow"]
+custom_minimum_size = Vector2(82, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72, 0.82, 0.92, 1)
+text = "DURABILITY"
+
+[node name="DurabilityBar" type="ProgressBar" parent="ShipPreviewPanel/Margin/VBox/StatsRows/DurabilityRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 16)
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 0.0
+max_value = 10.0
+show_percentage = false
+
+[node name="DurabilityValue" type="Label" parent="ShipPreviewPanel/Margin/VBox/StatsRows/DurabilityRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(130, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.38, 0.88, 1, 1)
+text = "0 / 10 (0 HP / 0 SHD)"
+horizontal_alignment = 2
 
 [node name="ActionCard" type="PanelContainer" parent="."]
 layout_mode = 1

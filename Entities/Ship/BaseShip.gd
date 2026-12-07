@@ -59,6 +59,11 @@ var _shield_flare_tween: Tween = null
 var _prev_replicated_hull: float = 100.0
 var _prev_replicated_shield: float = 100.0
 var _last_hit_effect_time_ms: int = 0
+var _base_max_forward_speed: float = 80.0
+var _base_forward_acceleration: float = 35.0
+var _base_pitch_speed: float = 1.8
+var _base_yaw_speed: float = 1.5
+var _base_roll_speed: float = 2.2
 var selected_ship_index: int = 0
 
 var left_muzzle: Marker3D = null
@@ -81,10 +86,11 @@ var camera_3d: Camera3D:
 
 func _ready() -> void:
 	add_to_group("base_ship")
-	current_hull = max_hull
-	current_shield = max_shield
-	_prev_replicated_hull = current_hull
-	_prev_replicated_shield = current_shield
+	_base_max_forward_speed = max_forward_speed
+	_base_forward_acceleration = forward_acceleration
+	_base_pitch_speed = pitch_speed
+	_base_yaw_speed = yaw_speed
+	_base_roll_speed = roll_speed
 	_spawn_transform = global_transform
 	_apply_ship_variant(SettingsManager.selected_ship_index)
 
@@ -110,6 +116,20 @@ func sync_ship_selection(index: int) -> void:
 
 func _apply_ship_variant(index: int) -> void:
 	selected_ship_index = clampi(index, 0, 2)
+	var archetype: ShipArchetype = SettingsManager.get_ship_archetype(selected_ship_index)
+	max_forward_speed = _base_max_forward_speed * archetype.speed_multiplier
+	forward_acceleration = _base_forward_acceleration * archetype.speed_multiplier
+	pitch_speed = _base_pitch_speed * archetype.turn_multiplier
+	yaw_speed = _base_yaw_speed * archetype.turn_multiplier
+	roll_speed = _base_roll_speed * archetype.turn_multiplier
+	max_hull = archetype.max_hull
+	max_shield = archetype.max_shield
+	current_hull = max_hull
+	current_shield = max_shield
+	_prev_replicated_hull = current_hull
+	_prev_replicated_shield = current_shield
+	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
+
 	var active_variant: Node3D = null
 	for variant_index: int in range(3):
 		var variant: Node3D = get_node_or_null(

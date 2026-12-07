@@ -21,6 +21,8 @@ const DEFAULT_GAMEPAD_EXPO: float = 1.5
 const DEFAULT_BASE_FOV: float = 78.0
 const DEFAULT_CAMERA_SHAKE_SCALE: float = 1.0
 
+const SHIP_ARCHETYPE_COUNT: int = 3
+
 var invert_mouse_pitch: bool = DEFAULT_INVERT_MOUSE_PITCH
 var invert_gamepad_pitch: bool = DEFAULT_INVERT_GAMEPAD_PITCH
 var invert_yaw: bool = DEFAULT_INVERT_YAW
@@ -105,6 +107,46 @@ func load_settings() -> void:
 func set_selected_ship_index(index: int) -> void:
 	selected_ship_index = clampi(index, 0, 2)
 	save_settings()
+
+
+func get_ship_archetype(index: int) -> ShipArchetype:
+	match clampi(index, 0, SHIP_ARCHETYPE_COUNT - 1):
+		0:
+			return ShipArchetype.new(
+				"Interceptor",
+				"Ultra-Agile Dogfighter",
+				10,
+				8,
+				6,
+				1.30,
+				1.05,
+				75.0,
+				75.0
+			)
+		1:
+			return ShipArchetype.new(
+				"Striker",
+				"High-Speed Sprinter",
+				8,
+				10,
+				6,
+				1.05,
+				1.30,
+				75.0,
+				75.0
+			)
+		_:
+			return ShipArchetype.new(
+				"Bastion",
+				"Heavy Armored Gunship",
+				7,
+				7,
+				10,
+				0.90,
+				0.90,
+				140.0,
+				140.0
+			)
 
 
 func save_settings() -> void:

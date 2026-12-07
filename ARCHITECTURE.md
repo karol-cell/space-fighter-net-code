@@ -15,6 +15,7 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 ### `Core/`
 - `Core/SettingsManager.gd`: Registered `SettingsManager` Autoload (`Node`, intentionally no `class_name` to avoid singleton shadowing). Loads/saves typed mouse, gamepad, FOV, camera-shake, and clamped selected-ship settings to `user://settings.cfg`, initializes defaults if no file exists, and emits `settings_changed`; persistence errors are reported with `push_error`.
+- `Core/ShipArchetype.gd`: `class_name ShipArchetype extends RefCounted`, a strictly typed shared value object for display name/role, 1–10 agility/speed/durability ratings, flight multipliers, and hull/shield maxima. `SettingsManager.get_ship_archetype(index)` is the single catalog for the three playable ship profiles.
 
 ### `Assets/`
 - `Assets/Shaders/space_sky.gdshader`: Sparse procedural space sky with multi-scale stars and nebulas. Features uniforms for `star_threshold`, `star_frequency`, and `star_brightness` to allow tuning for high visual contrast.
@@ -30,6 +31,7 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
   - State: `current_hull: float`, `current_shield: float`, `is_dead: bool`, `owner_peer_id: int`.
   - Methods: `set_as_local_player(is_local: bool) -> void`, `set_selected_ship_index(index: int) -> void`, `recharge_shield(amount: float) -> void`, `heal_hull(amount: float) -> void`, `repair_hull(amount: float) -> void` (compatibility alias), and `apply_damage(amount: float, attacker_peer_id: int = 0, hit_pos: Vector3 = Vector3.INF) -> void`.
   - Shield regeneration is `3.0` points/second after a `4.0`-second delay following damage; active gate restoration respects the same remaining delay.
+  - Applies the selected `SettingsManager` ship archetype on spawn and selection synchronization: Interceptor (10/8/6; 1.30x turn, 1.05x speed; 75 hull/shield), Striker (8/10/6; 1.05x turn, 1.30x speed; 75 hull/shield), or Bastion (7/7/10; 0.90x turn/speed; 140 hull/shield). Selection changes refill hull and shield to that profile's maxima; movement/turn values are derived from the scene's base exports to avoid cumulative multipliers.
   - `heal_hull(amount)` and `recharge_shield(amount)` apply locally in solo/offline mode and only on the multiplayer server, emit `health_changed` immediately, and replicate final hull/shield values to peers through `_sync_gate_health`.
 - **Multiplayer & RPC Rules:**
   - `_physics_process`: Runs physics/weapons and `_replicate_state.rpc(...)` when `is_multiplayer_authority()` is true (or locally in single-player). Also runs `_check_collisions()` for impact speed damage (>18 m/s) and velocity deflection. Updates engine and progressive damage VFX.
@@ -100,7 +102,7 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 
 #### `UI/MainMenu.gd` & `UI/MainMenu.tscn`
 - **Class:** `class_name MainMenu extends Control`.
-- **Responsibility:** Provides Steam and local ENet solo/host/join flows, persistent three-ship selection, a slowly rotating `FPVGate.tscn` 3D backdrop, and an isolated transparent/MSAA 3D ship-preview viewport with key/rim lighting, a slowly rotating selected ship, and its name/description; it also hosts the reusable settings panel and `BtnQuit` shutdown action. Network flow remains owned by `NetworkManager` and `SteamManager`; quit calls `NetworkManager.disconnect_from_game()`, clears the multiplayer peer, restores the visible mouse, and calls `get_tree().quit()`.
+- **Responsibility:** Provides Steam and local ENet solo/host/join flows, persistent three-ship selection, a slowly rotating `FPVGate.tscn` 3D backdrop, and an isolated transparent/MSAA 3D ship-preview viewport with key/rim lighting, a slowly rotating selected ship, and its name/role. Three animated 0–10 progress bars show the selected archetype's agility, speed, and durability; durability also displays hull/shield HP. Archetype names and profile data come from `SettingsManager.get_ship_archetype`. It also hosts the reusable settings panel and `BtnQuit` shutdown action. Network flow remains owned by `NetworkManager` and `SteamManager`; quit calls `NetworkManager.disconnect_from_game()`, clears the multiplayer peer, restores the visible mouse, and calls `get_tree().quit()`.
 - **Navigation:** Establishes explicit vertical/horizontal focus neighbors and a visible focus style for menu controls, focuses the local-host button on entry, supports A/Enter and B/Escape, and returns focus to `SettingsButton` when settings close.
 
 #### `UI/SettingsMenu.gd` & `UI/SettingsMenu.tscn`
@@ -117,6 +119,7 @@ Engine: **Godot 4.7** (`Forward Plus`, `Jolt Physics`). Main scene: `res://UI/Ma
 #### `UI/FlightHUD.gd` & `UI/FlightHUD.tscn`
 - **Class:** `class_name FlightHUD extends CanvasLayer` (Base: `CanvasLayer`)
 - **Responsibility:** Displays center crosshair, hitmarker flash (`_on_weapon_fired`), shield/hull progress bars, speed (`m/s`), boost state, control mode status (`CTRL: KEYBOARD` vs `CTRL: MOUSE FLIGHT`), and a top-right Deathmatch K/D scoreboard (`_on_scores_updated`). Manages **Local Damage Feedback** (red screen-edge vignette flash using `damage_vignette.gdshader`). Automatically sets `mouse_filter = MOUSE_FILTER_IGNORE` recursively on all its children to ensure they do not block flight input.
+- **Health Display:** Refreshes bar maxima and values from every target ship `health_changed` update, so the HUD displays each archetype's actual `75/75` or `140/140` hull/shield capacities. Gate restoration is clamped by `BaseShip` to those same maxima before the HUD is notified/synchronized.
 - **Key Methods:** `set_target_ship(ship: BaseShip) -> void`, `set_as_local_player(ship: BaseShip) -> void`, `update_control_mode(mouse_flight_enabled: bool) -> void`, `_set_mouse_filter_recursive(node: Node) -> void`, `_on_damage_taken(is_shield_hit, hull_hit) -> void`.
 - **Gate Feedback:** `show_gate_feedback(message: String, color: Color) -> void` displays concise center-screen gate confirmations for hull repair, shield recharge, and cleared path gates.
 
