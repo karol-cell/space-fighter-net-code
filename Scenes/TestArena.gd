@@ -1,9 +1,106 @@
 class_name TestArena
 extends Node3D
 
+var match_seed: int = 0
+var checkpoint_gates: Array[FPVGate] = []
+var spawn_transforms: Array[Transform3D] = []
+
+var _arena_generator: ArenaGenerator
+var _generated_arena: Node3D
+var _seed_request_timer: Timer
+var _arena_generated: bool = false
+
+
 func _ready() -> void:
 	_configure_celestial_lighting()
+	_clear_static_placeholders()
+
+	_generated_arena = Node3D.new()
+	_generated_arena.name = "GeneratedArena"
+	add_child(_generated_arena)
+
+	if multiplayer.has_multiplayer_peer():
+		if multiplayer.is_server():
+			_initialize_arena(_generate_match_seed())
+		else:
+			_seed_request_timer = Timer.new()
+			_seed_request_timer.name = "MatchSeedRequestTimer"
+			_seed_request_timer.wait_time = 0.75
+			_seed_request_timer.timeout.connect(_request_match_seed_from_server)
+			add_child(_seed_request_timer)
+			_seed_request_timer.start()
+			_request_match_seed.rpc_id(1)
+	else:
+		_initialize_arena(_generate_match_seed())
+
+
+func _generate_match_seed() -> int:
+	var seed_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	seed_rng.randomize()
+	return seed_rng.randi()
+
+
+func _clear_static_placeholders() -> void:
+	var reference_objects: Node = get_node_or_null("ReferenceObjects")
+	if reference_objects != null:
+		remove_child(reference_objects)
+		reference_objects.free()
+
+	var celestial_bodies: Node = get_node_or_null("Landmarks/CelestialBodies")
+	if celestial_bodies != null:
+		for child: Node in celestial_bodies.get_children():
+			if child.name.to_lower().begins_with("moon"):
+				celestial_bodies.remove_child(child)
+				child.free()
+
+	var race_course: Node = get_node_or_null("Landmarks/RaceCourse")
+	if race_course != null:
+		var landmarks: Node = race_course.get_parent()
+		landmarks.remove_child(race_course)
+		race_course.free()
+
+
+func _initialize_arena(seed_value: int) -> void:
+	if _arena_generated:
+		if match_seed != seed_value:
+			push_error("TestArena received a conflicting match seed.")
+		return
+
+	match_seed = seed_value
+	_arena_generator = ArenaGenerator.new()
+	_arena_generator.generate_arena(match_seed, _generated_arena)
+	checkpoint_gates = _arena_generator.checkpoint_gates
+	spawn_transforms = _arena_generator.spawn_transforms
+	if checkpoint_gates.is_empty() or spawn_transforms.size() != 8:
+		push_error("TestArena failed to generate a complete arena layout.")
+		return
+
+	_arena_generated = true
 	_configure_surface_materials()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_match_seed() -> void:
+	if not multiplayer.is_server():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id <= 0:
+		return
+	_receive_match_seed.rpc_id(sender_id, match_seed)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_match_seed(seed_value: int) -> void:
+	if _seed_request_timer != null:
+		_seed_request_timer.stop()
+	_initialize_arena(seed_value)
+
+
+func _request_match_seed_from_server() -> void:
+	if not multiplayer.has_multiplayer_peer():
+		_seed_request_timer.stop()
+		return
+	_request_match_seed.rpc_id(1)
 
 
 func _configure_celestial_lighting() -> void:
