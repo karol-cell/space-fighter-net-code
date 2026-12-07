@@ -1,6 +1,8 @@
 class_name ArenaGenerator
 extends RefCounted
 
+signal progress_updated(percent: float, status_text: String)
+
 const MOON_SCENE: PackedScene = preload("res://Assets/Models/moon.glb")
 const SMALL_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateSmall.tscn")
 const MEDIUM_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateMedium.tscn")
@@ -16,12 +18,12 @@ const CHECKPOINT_MIN_ANGLE_SEPARATION: float = 0.27925268
 const MOON_MIN_RADIUS: float = 100.0
 const MOON_MAX_RADIUS: float = 320.0
 const MOON_BASE_COLLISION_RADIUS: float = 38.0
-const MOON_EXTRA_CLEARANCE: float = 8.0
+const MOON_MIN_CLEARANCE: float = 36.0
 const MOON_GATE_CLEARANCE: float = 48.0
 const POWER_GATE_MIN_RADIUS: float = 115.0
 const POWER_GATE_MAX_RADIUS: float = 295.0
-const POWER_GATE_CLEARANCE: float = 42.0
-const PLACEMENT_ATTEMPTS: int = 4096
+const POWER_GATE_MIN_CLEARANCE: float = 34.0
+const MAX_ATTEMPTS: int = 150
 
 var checkpoint_gates: Array[FPVGate] = []
 var spawn_transforms: Array[Transform3D] = []
@@ -35,9 +37,17 @@ var _power_gate_positions: Array[Vector3] = []
 var _power_gate_radii: Array[float] = []
 var _all_gate_positions: Array[Vector3] = []
 var _all_gate_radii: Array[float] = []
+var _moon_mesh_cache: Dictionary[Mesh, Mesh] = {}
+var _moon_material: StandardMaterial3D
 
 
-func generate_arena(match_seed: int, generated_arena: Node3D) -> void:
+func generate_arena(match_seed: int, generated_arena: Node3D) -> bool:
+	var tree: SceneTree = generated_arena.get_tree()
+	if tree == null:
+		push_error("ArenaGenerator requires the generated arena to be inside the scene tree.")
+		return false
+
+	var start_time: int = Time.get_ticks_msec()
 	_rng.seed = match_seed
 	checkpoint_gates.clear()
 	spawn_transforms.clear()
@@ -49,11 +59,17 @@ func generate_arena(match_seed: int, generated_arena: Node3D) -> void:
 	_power_gate_radii.clear()
 	_all_gate_positions.clear()
 	_all_gate_radii.clear()
+	_moon_mesh_cache.clear()
+	_moon_material = null
+
+	progress_updated.emit(15.0, "Synthesizing lunar terrain & crater textures...")
+	await tree.process_frame
+	if not _build_moon_assets():
+		return false
 
 	var spawn_hub: Node3D = Node3D.new()
 	spawn_hub.name = "CentralSpawnHub"
 	generated_arena.add_child(spawn_hub)
-	_create_hub_marker(spawn_hub)
 
 	var checkpoint_zone: Node3D = Node3D.new()
 	checkpoint_zone.name = "CheckpointZone"
@@ -67,13 +83,166 @@ func generate_arena(match_seed: int, generated_arena: Node3D) -> void:
 	power_up_zone.name = "PowerUpZone"
 	generated_arena.add_child(power_up_zone)
 
-	if not _generate_checkpoint_gates(checkpoint_zone):
-		return
-	if not _generate_moons(moon_field):
-		return
-	if not _generate_power_up_gates(power_up_zone):
-		return
+	progress_updated.emit(40.0, "Deploying central spawn hub & outer checkpoints...")
+	await tree.process_frame
+	_create_hub_marker(spawn_hub)
+	var checkpoints_generated: bool = await _generate_checkpoint_gates(
+		checkpoint_zone,
+		tree
+	)
+	if not checkpoints_generated:
+		return false
+
+	progress_updated.emit(70.0, "Populating inner asteroid & moon field...")
+	await tree.process_frame
+	var moons_generated: bool = await _generate_moons(moon_field, tree)
+	if not moons_generated:
+		return false
+
+	progress_updated.emit(90.0, "Calibrating shield & hull power-up gates...")
+	await tree.process_frame
+	var power_gates_generated: bool = await _generate_power_up_gates(
+		power_up_zone,
+		tree
+	)
+	if not power_gates_generated:
+		return false
+
 	_generate_spawn_transforms(spawn_hub)
+	progress_updated.emit(100.0, "Sector ready")
+	var elapsed_ms: int = Time.get_ticks_msec() - start_time
+	print("[ArenaGenerator] Built arena seed=%d in %d ms" % [match_seed, elapsed_ms])
+	return true
+
+
+func _build_moon_assets() -> bool:
+	var moon_sample: Node3D = MOON_SCENE.instantiate() as Node3D
+	if moon_sample == null:
+		push_error("ArenaGenerator could not instantiate the moon model for asset preparation.")
+		return false
+
+	var moon_mesh_nodes: Array[Node] = moon_sample.find_children(
+		"*", "MeshInstance3D", true, false
+	)
+	if moon_sample is MeshInstance3D:
+		_cache_moon_mesh(moon_sample as MeshInstance3D)
+	for moon_mesh_node: Node in moon_mesh_nodes:
+		_cache_moon_mesh(moon_mesh_node as MeshInstance3D)
+	moon_sample.free()
+
+	if _moon_mesh_cache.is_empty():
+		push_error("ArenaGenerator found no meshes in the moon model.")
+		return false
+
+	_moon_material = StandardMaterial3D.new()
+	_moon_material.vertex_color_use_as_albedo = false
+	_moon_material.albedo_color = Color(0.75, 0.77, 0.82)
+	_moon_material.roughness = 0.85
+	_moon_material.metallic = 0.0
+
+	var crater_noise: FastNoiseLite = FastNoiseLite.new()
+	crater_noise.noise_type = FastNoiseLite.TYPE_CELLULAR
+	crater_noise.frequency = 0.035
+	crater_noise.fractal_octaves = 4
+	crater_noise.fractal_gain = 0.45
+	var crater_ramp: Gradient = Gradient.new()
+	crater_ramp.set_color(0, Color(0.55, 0.55, 0.55, 1.0))
+	crater_ramp.set_color(1, Color(0.95, 0.95, 0.95, 1.0))
+	var crater_texture: NoiseTexture2D = NoiseTexture2D.new()
+	crater_texture.width = 256
+	crater_texture.height = 256
+	crater_texture.noise = crater_noise
+	crater_texture.color_ramp = crater_ramp
+	_moon_material.albedo_texture = crater_texture
+	_moon_material.bump_enabled = true
+	_moon_material.bump_texture = crater_texture
+	_moon_material.bump_scale = 4.0
+	return true
+
+
+func _cache_moon_mesh(mesh_instance: MeshInstance3D) -> void:
+	if mesh_instance.mesh == null or _moon_mesh_cache.has(mesh_instance.mesh):
+		return
+	_moon_mesh_cache[mesh_instance.mesh] = _rebuild_moon_mesh(mesh_instance.mesh)
+
+
+func _assign_moon_assets(moon_model: Node3D) -> void:
+	var moon_mesh_nodes: Array[Node] = moon_model.find_children(
+		"*", "MeshInstance3D", true, false
+	)
+	if moon_model is MeshInstance3D:
+		_apply_moon_assets(moon_model as MeshInstance3D)
+	for moon_mesh_node: Node in moon_mesh_nodes:
+		_apply_moon_assets(moon_mesh_node as MeshInstance3D)
+
+
+func _apply_moon_assets(mesh_instance: MeshInstance3D) -> void:
+	var source_mesh: Mesh = mesh_instance.mesh
+	if source_mesh == null or not _moon_mesh_cache.has(source_mesh):
+		return
+	mesh_instance.mesh = _moon_mesh_cache[source_mesh]
+	mesh_instance.layers = 1
+	mesh_instance.material_override = _moon_material
+
+
+func _rebuild_moon_mesh(source_mesh: Mesh) -> Mesh:
+	for surface_idx: int in range(source_mesh.get_surface_count()):
+		if source_mesh.surface_get_primitive_type(surface_idx) != Mesh.PRIMITIVE_TRIANGLES:
+			return _create_fallback_sphere(source_mesh.get_aabb())
+
+	var rebuilt_mesh: ArrayMesh = null
+	for surface_idx: int in range(source_mesh.get_surface_count()):
+		var surface_tool: SurfaceTool = SurfaceTool.new()
+		surface_tool.create_from(source_mesh, surface_idx)
+		surface_tool.generate_normals()
+		surface_tool.generate_tangents()
+		rebuilt_mesh = surface_tool.commit(rebuilt_mesh)
+
+	if rebuilt_mesh == null or not _has_valid_outward_normals(rebuilt_mesh):
+		return _create_fallback_sphere(source_mesh.get_aabb())
+	return rebuilt_mesh
+
+
+func _has_valid_outward_normals(mesh: Mesh) -> bool:
+	if mesh.get_surface_count() == 0:
+		return false
+	var mesh_center: Vector3 = mesh.get_aabb().get_center()
+	var checked_vertex_count: int = 0
+
+	for surface_idx: int in range(mesh.get_surface_count()):
+		var surface_arrays: Array = mesh.surface_get_arrays(surface_idx)
+		var vertices: PackedVector3Array = surface_arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = surface_arrays[Mesh.ARRAY_NORMAL]
+		if vertices.is_empty() or vertices.size() != normals.size():
+			return false
+
+		for vertex_idx: int in range(vertices.size()):
+			var normal: Vector3 = normals[vertex_idx]
+			if not normal.is_finite() or normal.length_squared() < 0.25:
+				return false
+			var outward: Vector3 = vertices[vertex_idx] - mesh_center
+			if outward.length_squared() < 0.000001:
+				continue
+			if normal.normalized().dot(outward.normalized()) <= 0.0:
+				return false
+			checked_vertex_count += 1
+
+	return checked_vertex_count > 0
+
+
+func _create_fallback_sphere(original_bounds: AABB) -> SphereMesh:
+	var fallback_sphere: SphereMesh = SphereMesh.new()
+	var diameter: float = maxf(
+		original_bounds.size.x,
+		maxf(original_bounds.size.y, original_bounds.size.z)
+	)
+	fallback_sphere.radius = maxf(diameter * 0.5, 1.0)
+	fallback_sphere.height = fallback_sphere.radius * 2.0
+	fallback_sphere.center_offset = original_bounds.get_center()
+	fallback_sphere.radial_segments = 64
+	fallback_sphere.rings = 32
+	push_warning("ArenaGenerator moon mesh has no valid outward normals; using a SphereMesh fallback.")
+	return fallback_sphere
 
 
 func _create_hub_marker(parent: Node3D) -> void:
@@ -116,12 +285,12 @@ func _create_hub_marker(parent: Node3D) -> void:
 		marker.add_child(edge_instance)
 
 
-func _generate_checkpoint_gates(parent: Node3D) -> bool:
+func _generate_checkpoint_gates(parent: Node3D, tree: SceneTree) -> bool:
 	var gate_count: int = _rng.randi_range(10, 12)
 	for gate_index: int in range(gate_count):
 		var candidate: Vector3 = Vector3.ZERO
 		var accepted: bool = false
-		for _attempt: int in range(PLACEMENT_ATTEMPTS):
+		for _attempt: int in range(MAX_ATTEMPTS):
 			var angle: float = _rng.randf_range(0.0, TAU)
 			var radius: float = _rng.randf_range(
 				CHECKPOINT_MIN_RADIUS,
@@ -158,6 +327,7 @@ func _generate_checkpoint_gates(parent: Node3D) -> bool:
 		_checkpoint_angles.append(angle)
 		_all_gate_positions.append(candidate)
 		_all_gate_radii.append(gate.gate_inner_radius)
+		await tree.process_frame
 
 	return true
 
@@ -174,14 +344,14 @@ func _is_checkpoint_position_clear(candidate: Vector3, angle: float) -> bool:
 	return true
 
 
-func _generate_moons(parent: Node3D) -> bool:
+func _generate_moons(parent: Node3D, tree: SceneTree) -> bool:
 	var moon_count: int = _rng.randi_range(14, 18)
 	for moon_index: int in range(moon_count):
 		var moon_scale: float = _rng.randf_range(0.65, 2.35)
 		var moon_radius: float = MOON_BASE_COLLISION_RADIUS * moon_scale
 		var candidate: Vector3 = Vector3.ZERO
 		var accepted: bool = false
-		for _attempt: int in range(PLACEMENT_ATTEMPTS):
+		for _attempt: int in range(MAX_ATTEMPTS):
 			var angle: float = _rng.randf_range(0.0, TAU)
 			var radius: float = _rng.randf_range(MOON_MIN_RADIUS, MOON_MAX_RADIUS)
 			candidate = Vector3(
@@ -215,6 +385,7 @@ func _generate_moons(parent: Node3D) -> bool:
 			_rng.randf_range(0.0, TAU),
 			_rng.randf_range(0.0, TAU)
 		)
+		_assign_moon_assets(moon_model)
 		moon_body.add_child(moon_model)
 
 		var moon_collision: CollisionShape3D = CollisionShape3D.new()
@@ -227,6 +398,7 @@ func _generate_moons(parent: Node3D) -> bool:
 
 		_moon_positions.append(candidate)
 		_moon_radii.append(moon_radius)
+		await tree.process_frame
 
 	return true
 
@@ -237,7 +409,7 @@ func _is_moon_position_clear(candidate: Vector3, moon_radius: float) -> bool:
 
 	for index: int in range(_moon_positions.size()):
 		var required_distance: float = (
-			moon_radius + _moon_radii[index] + MOON_EXTRA_CLEARANCE
+			moon_radius + _moon_radii[index] + MOON_MIN_CLEARANCE
 		)
 		if candidate.distance_to(_moon_positions[index]) < required_distance:
 			return false
@@ -250,7 +422,7 @@ func _is_moon_position_clear(candidate: Vector3, moon_radius: float) -> bool:
 	return true
 
 
-func _generate_power_up_gates(parent: Node3D) -> bool:
+func _generate_power_up_gates(parent: Node3D, tree: SceneTree) -> bool:
 	var gate_count: int = _rng.randi_range(8, 10)
 	var first_gate_type: int = FPVGate.GateType.SHIELD
 	if _rng.randi_range(0, 1) == 1:
@@ -259,7 +431,7 @@ func _generate_power_up_gates(parent: Node3D) -> bool:
 	for gate_index: int in range(gate_count):
 		var candidate: Vector3 = Vector3.ZERO
 		var accepted: bool = false
-		for _attempt: int in range(PLACEMENT_ATTEMPTS):
+		for _attempt: int in range(MAX_ATTEMPTS):
 			var angle: float = _rng.randf_range(0.0, TAU)
 			var radius: float = _rng.randf_range(
 				POWER_GATE_MIN_RADIUS,
@@ -307,6 +479,7 @@ func _generate_power_up_gates(parent: Node3D) -> bool:
 		_power_gate_radii.append(gate.gate_inner_radius)
 		_all_gate_positions.append(candidate)
 		_all_gate_radii.append(gate.gate_inner_radius)
+		await tree.process_frame
 
 	return true
 
@@ -317,14 +490,14 @@ func _is_power_gate_position_clear(
 ) -> bool:
 	for index: int in range(_moon_positions.size()):
 		var required_distance: float = (
-			_moon_radii[index] + POWER_GATE_CLEARANCE + gate_radius
+			_moon_radii[index] + POWER_GATE_MIN_CLEARANCE + gate_radius
 		)
 		if candidate.distance_to(_moon_positions[index]) < required_distance:
 			return false
 
 	for index: int in range(_all_gate_positions.size()):
 		var required_distance: float = (
-			_all_gate_radii[index] + POWER_GATE_CLEARANCE + gate_radius
+			_all_gate_radii[index] + POWER_GATE_MIN_CLEARANCE + gate_radius
 		)
 		if candidate.distance_to(_all_gate_positions[index]) < required_distance:
 			return false

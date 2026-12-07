@@ -9,11 +9,23 @@ var _arena_generator: ArenaGenerator
 var _generated_arena: Node3D
 var _seed_request_timer: Timer
 var _arena_generated: bool = false
+var _arena_generation_started: bool = false
+var _flight_rig: PCRig
+var _loading_layer: CanvasLayer
+var _loading_root: Control
+var _loading_seed_label: Label
+var _loading_status_label: Label
+var _loading_progress_bar: ProgressBar
+var _progress_tween: Tween
 
 
 func _ready() -> void:
+	_create_loading_overlay()
 	_configure_celestial_lighting()
 	_clear_static_placeholders()
+	_flight_rig = get_node_or_null("PCRig") as PCRig
+	if _flight_rig != null:
+		_flight_rig.set_controls_paused(true)
 
 	_generated_arena = Node3D.new()
 	_generated_arena.name = "GeneratedArena"
@@ -21,8 +33,9 @@ func _ready() -> void:
 
 	if multiplayer.has_multiplayer_peer():
 		if multiplayer.is_server():
-			_initialize_arena(_generate_match_seed())
+			await _initialize_arena(_generate_match_seed())
 		else:
+			_set_loading_progress(5.0, "Awaiting host sector coordinates...")
 			_seed_request_timer = Timer.new()
 			_seed_request_timer.name = "MatchSeedRequestTimer"
 			_seed_request_timer.wait_time = 0.75
@@ -31,7 +44,8 @@ func _ready() -> void:
 			_seed_request_timer.start()
 			_request_match_seed.rpc_id(1)
 	else:
-		_initialize_arena(_generate_match_seed())
+		_set_loading_progress(5.0, "Preparing arena sector...")
+		await _initialize_arena(_generate_match_seed())
 
 
 func _generate_match_seed() -> int:
@@ -61,14 +75,24 @@ func _clear_static_placeholders() -> void:
 
 
 func _initialize_arena(seed_value: int) -> void:
-	if _arena_generated:
+	if _arena_generation_started or _arena_generated:
 		if match_seed != seed_value:
 			push_error("TestArena received a conflicting match seed.")
 		return
 
+	_arena_generation_started = true
 	match_seed = seed_value
+	_loading_seed_label.text = "SECTOR SEED: %d" % match_seed
 	_arena_generator = ArenaGenerator.new()
-	_arena_generator.generate_arena(match_seed, _generated_arena)
+	_arena_generator.progress_updated.connect(_on_arena_generation_progress)
+	var generation_succeeded: bool = await _arena_generator.generate_arena(
+		match_seed,
+		_generated_arena
+	)
+	if not generation_succeeded:
+		push_error("TestArena could not generate the arena layout.")
+		return
+
 	checkpoint_gates = _arena_generator.checkpoint_gates
 	spawn_transforms = _arena_generator.spawn_transforms
 	if checkpoint_gates.is_empty() or spawn_transforms.size() != 8:
@@ -76,7 +100,12 @@ func _initialize_arena(seed_value: int) -> void:
 		return
 
 	_arena_generated = true
-	_configure_surface_materials()
+	_position_local_ship()
+	await _fade_out_loading_overlay()
+
+
+func _on_arena_generation_progress(percent: float, status_text: String) -> void:
+	_set_loading_progress(percent, status_text)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -93,7 +122,7 @@ func _request_match_seed() -> void:
 func _receive_match_seed(seed_value: int) -> void:
 	if _seed_request_timer != null:
 		_seed_request_timer.stop()
-	_initialize_arena(seed_value)
+	await _initialize_arena(seed_value)
 
 
 func _request_match_seed_from_server() -> void:
@@ -131,125 +160,128 @@ func _configure_celestial_lighting() -> void:
 	directional_light.look_at(Vector3.ZERO, Vector3.UP)
 
 
-func _configure_surface_materials() -> void:
-	var moon_material: StandardMaterial3D = StandardMaterial3D.new()
-	moon_material.vertex_color_use_as_albedo = false
-	moon_material.albedo_color = Color(0.75, 0.77, 0.82)
-	moon_material.roughness = 0.85
-	moon_material.metallic = 0.0
+func _create_loading_overlay() -> void:
+	_loading_layer = CanvasLayer.new()
+	_loading_layer.name = "ArenaLoadingOverlay"
+	_loading_layer.layer = 100
+	add_child(_loading_layer)
 
-	var crater_noise: FastNoiseLite = FastNoiseLite.new()
-	crater_noise.noise_type = FastNoiseLite.TYPE_CELLULAR
-	crater_noise.frequency = 0.035
-	crater_noise.fractal_octaves = 4
-	crater_noise.fractal_gain = 0.45
-	var crater_ramp: Gradient = Gradient.new()
-	crater_ramp.set_color(0, Color(0.55, 0.55, 0.55, 1.0))
-	crater_ramp.set_color(1, Color(0.95, 0.95, 0.95, 1.0))
-	var crater_texture: NoiseTexture2D = NoiseTexture2D.new()
-	crater_texture.width = 512
-	crater_texture.height = 512
-	crater_texture.noise = crater_noise
-	crater_texture.color_ramp = crater_ramp
-	moon_material.albedo_texture = crater_texture
-	moon_material.bump_enabled = true
-	moon_material.bump_texture = crater_texture
-	moon_material.bump_scale = 4.0
+	_loading_root = Control.new()
+	_loading_root.name = "LoadingRoot"
+	_loading_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_loading_layer.add_child(_loading_root)
 
-	var moon_nodes: Array[Node] = find_children("*", "Node", true, false)
-	var moon_meshes: Dictionary[int, MeshInstance3D] = {}
-	for moon_node: Node in moon_nodes:
-		var node_name: String = moon_node.name.to_lower()
-		var scene_path: String = moon_node.scene_file_path.to_lower()
-		if (
-			not node_name.contains("moon")
-			and not node_name.contains("planet")
-			and not scene_path.contains("moon")
-		):
-			continue
+	var backdrop: ColorRect = ColorRect.new()
+	backdrop.name = "SpaceBackdrop"
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.color = Color(0.008, 0.015, 0.04, 0.97)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_loading_root.add_child(backdrop)
 
-		if moon_node is MeshInstance3D:
-			var root_mesh: MeshInstance3D = moon_node as MeshInstance3D
-			moon_meshes[root_mesh.get_instance_id()] = root_mesh
-		for mesh_value: Node in moon_node.find_children("*", "MeshInstance3D", true, false):
-			var mesh_instance: MeshInstance3D = mesh_value as MeshInstance3D
-			moon_meshes[mesh_instance.get_instance_id()] = mesh_instance
+	var panel: PanelContainer = PanelContainer.new()
+	panel.name = "ProgressPanel"
+	panel.custom_minimum_size = Vector2(640.0, 250.0)
+	panel.anchor_left = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -320.0
+	panel.offset_top = -125.0
+	panel.offset_right = 320.0
+	panel.offset_bottom = 125.0
+	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.025, 0.055, 0.105, 0.98)
+	panel_style.border_color = Color(0.12, 0.78, 0.95, 0.9)
+	panel_style.set_border_width_all(1)
+	panel_style.set_corner_radius_all(8)
+	panel_style.content_margin_left = 30.0
+	panel_style.content_margin_top = 24.0
+	panel_style.content_margin_right = 30.0
+	panel_style.content_margin_bottom = 24.0
+	panel.add_theme_stylebox_override("panel", panel_style)
+	_loading_root.add_child(panel)
 
-	for mesh_instance: MeshInstance3D in moon_meshes.values():
-		mesh_instance.layers = 1
-		mesh_instance.material_override = moon_material
-		_rebuild_moon_mesh_normals(mesh_instance)
+	var content: VBoxContainer = VBoxContainer.new()
+	content.add_theme_constant_override("separation", 14)
+	panel.add_child(content)
+
+	var title: Label = Label.new()
+	title.text = "GENERATING ARENA SECTOR"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_color_override("font_color", Color(0.72, 0.95, 1.0))
+	title.add_theme_font_size_override("font_size", 26)
+	content.add_child(title)
+
+	_loading_seed_label = Label.new()
+	_loading_seed_label.text = "SECTOR SEED: PENDING"
+	_loading_seed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_seed_label.add_theme_color_override("font_color", Color(0.38, 0.72, 0.84))
+	_loading_seed_label.add_theme_font_size_override("font_size", 14)
+	content.add_child(_loading_seed_label)
+
+	_loading_status_label = Label.new()
+	_loading_status_label.text = "Preparing arena sector..."
+	_loading_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_status_label.add_theme_color_override("font_color", Color(0.82, 0.88, 0.96))
+	content.add_child(_loading_status_label)
+
+	_loading_progress_bar = ProgressBar.new()
+	_loading_progress_bar.min_value = 0.0
+	_loading_progress_bar.max_value = 100.0
+	_loading_progress_bar.value = 5.0
+	_loading_progress_bar.show_percentage = true
+	_loading_progress_bar.custom_minimum_size = Vector2(0.0, 24.0)
+	var progress_background: StyleBoxFlat = StyleBoxFlat.new()
+	progress_background.bg_color = Color(0.035, 0.10, 0.16, 1.0)
+	progress_background.set_corner_radius_all(5)
+	var progress_fill: StyleBoxFlat = StyleBoxFlat.new()
+	progress_fill.bg_color = Color(0.08, 0.78, 0.96, 1.0)
+	progress_fill.set_corner_radius_all(5)
+	_loading_progress_bar.add_theme_stylebox_override("background", progress_background)
+	_loading_progress_bar.add_theme_stylebox_override("fill", progress_fill)
+	_loading_progress_bar.add_theme_color_override("font_color", Color(0.9, 0.98, 1.0))
+	content.add_child(_loading_progress_bar)
 
 
-func _rebuild_moon_mesh_normals(mesh_instance: MeshInstance3D) -> void:
-	var source_mesh: Mesh = mesh_instance.mesh
-	if source_mesh == null:
-		_replace_moon_mesh_with_sphere(mesh_instance, AABB())
+func _set_loading_progress(percent: float, status_text: String) -> void:
+	if _loading_status_label == null or _loading_progress_bar == null:
 		return
+	_loading_status_label.text = status_text
+	if _progress_tween != null and _progress_tween.is_running():
+		_progress_tween.kill()
+	_progress_tween = create_tween()
+	_progress_tween.tween_property(
+		_loading_progress_bar,
+		"value",
+		clampf(percent, 0.0, 100.0),
+		0.35
+	)
 
-	var rebuilt_mesh: ArrayMesh = null
-	for surface_idx: int in range(source_mesh.get_surface_count()):
-		if source_mesh.surface_get_primitive_type(surface_idx) != Mesh.PRIMITIVE_TRIANGLES:
-			_replace_moon_mesh_with_sphere(mesh_instance, source_mesh.get_aabb())
-			return
 
-		var surface_tool: SurfaceTool = SurfaceTool.new()
-		surface_tool.create_from(source_mesh, surface_idx)
-		surface_tool.generate_normals()
-		surface_tool.generate_tangents()
-		rebuilt_mesh = surface_tool.commit(rebuilt_mesh)
-
-	if rebuilt_mesh == null or not _has_valid_outward_normals(rebuilt_mesh):
-		_replace_moon_mesh_with_sphere(mesh_instance, source_mesh.get_aabb())
+func _position_local_ship() -> void:
+	var local_ship: BaseShip = get_node_or_null("BaseShip") as BaseShip
+	if local_ship == null or spawn_transforms.is_empty():
 		return
-	mesh_instance.mesh = rebuilt_mesh
+	var peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+	var spawn_index: int = posmod(peer_id - 1, spawn_transforms.size())
+	local_ship.global_transform = spawn_transforms[spawn_index]
 
 
-func _has_valid_outward_normals(mesh: Mesh) -> bool:
-	if mesh.get_surface_count() == 0:
-		return false
-	var mesh_center: Vector3 = mesh.get_aabb().get_center()
-	var checked_vertex_count: int = 0
-
-	for surface_idx: int in range(mesh.get_surface_count()):
-		var surface_arrays: Array = mesh.surface_get_arrays(surface_idx)
-		var vertices: PackedVector3Array = surface_arrays[Mesh.ARRAY_VERTEX]
-		var normals: PackedVector3Array = surface_arrays[Mesh.ARRAY_NORMAL]
-		if vertices.is_empty() or vertices.size() != normals.size():
-			return false
-
-		for vertex_idx: int in range(vertices.size()):
-			var normal: Vector3 = normals[vertex_idx]
-			if not normal.is_finite() or normal.length_squared() < 0.25:
-				return false
-			var outward: Vector3 = vertices[vertex_idx] - mesh_center
-			if outward.length_squared() < 0.000001:
-				continue
-			if normal.normalized().dot(outward.normalized()) <= 0.0:
-				return false
-			checked_vertex_count += 1
-
-	return checked_vertex_count > 0
-
-
-func _replace_moon_mesh_with_sphere(
-	mesh_instance: MeshInstance3D,
-	original_bounds: AABB
-) -> void:
-	push_warning(
-		"Moon mesh '%s' has no valid outward normals; using a SphereMesh fallback."
-		% mesh_instance.get_path()
-	)
-	var fallback_sphere: SphereMesh = SphereMesh.new()
-	var diameter: float = maxf(
-		original_bounds.size.x,
-		maxf(original_bounds.size.y, original_bounds.size.z)
-	)
-	fallback_sphere.radius = maxf(diameter * 0.5, 1.0)
-	fallback_sphere.height = fallback_sphere.radius * 2.0
-	fallback_sphere.center_offset = original_bounds.get_center()
-	fallback_sphere.radial_segments = 64
-	fallback_sphere.rings = 32
-	mesh_instance.mesh = fallback_sphere
+func _fade_out_loading_overlay() -> void:
+	if _loading_root == null:
+		return
+	if _progress_tween != null and _progress_tween.is_running():
+		await _progress_tween.finished
+	var fade_tween: Tween = create_tween()
+	fade_tween.tween_property(_loading_root, "modulate:a", 0.0, 0.3)
+	await fade_tween.finished
+	if _loading_layer != null:
+		remove_child(_loading_layer)
+		_loading_layer.free()
+	_loading_layer = null
+	_loading_root = null
+	if _flight_rig != null:
+		_flight_rig.set_controls_paused(false)
 
 
