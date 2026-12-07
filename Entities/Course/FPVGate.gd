@@ -4,7 +4,7 @@ extends Area3D
 
 signal gate_passed(ship: BaseShip, gate: FPVGate)
 
-enum GateType { PATH, SHIELD, HEALTH, CUSTOM }
+enum GateType { PATH, SHIELD, HEALTH, CUSTOM, FLARES }
 enum GateSize { MEDIUM, LARGE, CHECKPOINT }
 
 const GATE_SCALE_FACTORS: Array[float] = [1.25, 1.85, 2.65]
@@ -135,9 +135,19 @@ func _get_gate_function_color() -> Color:
 			return Color(0.15, 0.78, 1.0)
 		GateType.HEALTH:
 			return Color(1.0, 0.2, 0.25)
+		GateType.FLARES:
+			return Color(0.2, 1.0, 0.35)
 		GateType.PATH:
 			return Color(1.0, 0.82, 0.15)
 	return custom_color
+
+
+func _is_powerup_gate() -> bool:
+	return (
+		gate_type == GateType.SHIELD
+		or gate_type == GateType.HEALTH
+		or gate_type == GateType.FLARES
+	)
 
 
 func set_gate_active(active: bool) -> void:
@@ -147,17 +157,26 @@ func set_gate_active(active: bool) -> void:
 		beacon_material.albedo_color = beacon_color if active else beacon_color.darkened(0.78)
 		beacon_material.emission_enabled = true
 		beacon_material.emission_energy_multiplier = 4.5 if active else 0.12
+	var neon_ring: MeshInstance3D = get_node_or_null("InnerNeonRing") as MeshInstance3D
+	if neon_ring != null:
+		var is_powerup: bool = _is_powerup_gate()
+		neon_ring.visible = active if is_powerup else true
+		var neon_material: StandardMaterial3D = neon_ring.material_override as StandardMaterial3D
+		if neon_material != null:
+			neon_material.emission_energy_multiplier = (
+				4.0 if active or not is_powerup else 0.0
+			)
 
 
 func initialize_powerup_cooldown() -> void:
-	if gate_type != GateType.SHIELD and gate_type != GateType.HEALTH:
+	if not _is_powerup_gate():
 		return
 	cooldown_remaining = POWERUP_COOLDOWN_SEC
 	set_gate_active(false)
 
 
 func start_powerup_cooldown() -> void:
-	if gate_type != GateType.SHIELD and gate_type != GateType.HEALTH:
+	if not _is_powerup_gate():
 		return
 	if multiplayer.has_multiplayer_peer():
 		_start_powerup_cooldown.rpc()
@@ -245,6 +264,8 @@ func _update_gate_color() -> void:
 			gate_color = Color(0.15, 0.55, 1.0)
 		GateType.HEALTH:
 			gate_color = Color(1.0, 0.15, 0.15)
+		GateType.FLARES:
+			gate_color = Color(0.2, 1.0, 0.35)
 
 	var neon_material: StandardMaterial3D = neon_ring.material_override as StandardMaterial3D
 	if neon_material == null:
@@ -307,10 +328,7 @@ func _resolve_gate_ship(node: Node) -> BaseShip:
 
 
 func _try_pass_through(ship: BaseShip, is_plane_crossing: bool = false) -> void:
-	var is_powerup_gate: bool = (
-		gate_type == GateType.SHIELD or gate_type == GateType.HEALTH
-	)
-	if is_powerup_gate and not is_gate_active:
+	if _is_powerup_gate() and not is_gate_active:
 		return
 	var ship_id: int = ship.get_instance_id()
 	var now_ms: int = Time.get_ticks_msec()
@@ -387,6 +405,8 @@ func _show_gate_feedback(ship: BaseShip) -> void:
 			hud.show_gate_feedback("HULL REPAIRED +40", Color(1.0, 0.25, 0.25))
 		GateType.SHIELD:
 			hud.show_gate_feedback("SHIELD RECHARGED +50", Color(0.25, 0.55, 1.0))
+		GateType.FLARES:
+			hud.show_gate_feedback("FLARES RECHARGED", Color(0.2, 1.0, 0.35))
 		GateType.PATH:
 			hud.show_gate_feedback("GATE CLEARED", Color(0.25, 1.0, 0.95))
 		GateType.CUSTOM:
@@ -411,4 +431,7 @@ func _apply_gate_effect(ship: BaseShip) -> void:
 			start_powerup_cooldown()
 		GateType.HEALTH:
 			ship.heal_hull(effect_amount)
+			start_powerup_cooldown()
+		GateType.FLARES:
+			ship.recharge_flares()
 			start_powerup_cooldown()

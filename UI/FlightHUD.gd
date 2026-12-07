@@ -19,6 +19,16 @@ var _race_target_position: Vector3 = Vector3.ZERO
 var _race_target_progress: String = ""
 var _has_race_target: bool = false
 var _waypoint_callout_remaining: float = 0.0
+var _weapon_mode_label: Label
+var _flare_status_label: Label
+var _lock_root: Control
+var _lock_corner_segments: Array[ColorRect] = []
+var _lock_progress_bar: ColorRect
+var _lock_status_label: Label
+var _missile_lock_warning: Label
+var _incoming_missile_warning: Label
+var _respawn_countdown_label: Label
+var _respawn_countdown_remaining: float = 0.0
 
 @onready var shield_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/ShieldBar
 @onready var hull_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/HullBar
@@ -39,6 +49,7 @@ var _waypoint_callout_remaining: float = 0.0
 func _ready() -> void:
 	_set_mouse_filter_recursive(self)
 	_create_waypoint_tracker()
+	_create_combat_hud()
 	hitmarker.modulate.a = 0.0
 	NetworkManager.scores_updated.connect(_on_scores_updated)
 	_on_scores_updated(NetworkManager.player_scores)
@@ -71,17 +82,33 @@ func set_target_ship(ship: BaseShip) -> void:
 		target_ship.weapon_fired.disconnect(_on_weapon_fired)
 	if target_ship and target_ship.damage_taken.is_connected(_on_damage_taken):
 		target_ship.damage_taken.disconnect(_on_damage_taken)
+	if target_ship and target_ship.flares_changed.is_connected(_on_flares_changed):
+		target_ship.flares_changed.disconnect(_on_flares_changed)
+	if target_ship and target_ship.respawn_countdown_changed.is_connected(
+		_on_respawn_countdown_changed
+	):
+		target_ship.respawn_countdown_changed.disconnect(
+			_on_respawn_countdown_changed
+		)
 
 	target_ship = ship
 	if target_ship:
 		target_ship.health_changed.connect(_on_health_changed)
 		target_ship.weapon_fired.connect(_on_weapon_fired)
 		target_ship.damage_taken.connect(_on_damage_taken)
+		target_ship.flares_changed.connect(_on_flares_changed)
+		target_ship.respawn_countdown_changed.connect(
+			_on_respawn_countdown_changed
+		)
 		_on_health_changed(
 			target_ship.current_hull,
 			target_ship.max_hull,
 			target_ship.current_shield,
 			target_ship.max_shield
+		)
+		_on_flares_changed(
+			target_ship.flares_ready,
+			target_ship.flare_cooldown_remaining
 		)
 
 
@@ -219,6 +246,220 @@ func _create_waypoint_tracker() -> void:
 	_set_mouse_filter_recursive(_waypoint_root)
 
 
+func _create_combat_hud() -> void:
+	var status_stack: VBoxContainer = $MarginContainer/VBoxContainer
+	_weapon_mode_label = Label.new()
+	_weapon_mode_label.name = "WeaponModeLabel"
+	_weapon_mode_label.add_theme_color_override("font_color", Color(0.2, 0.9, 1.0))
+	_weapon_mode_label.add_theme_font_size_override("font_size", 13)
+	status_stack.add_child(_weapon_mode_label)
+
+	_flare_status_label = Label.new()
+	_flare_status_label.name = "FlareStatusLabel"
+	_flare_status_label.add_theme_color_override("font_color", Color(0.35, 1.0, 0.48))
+	_flare_status_label.add_theme_font_size_override("font_size", 13)
+	status_stack.add_child(_flare_status_label)
+
+	_lock_root = Control.new()
+	_lock_root.name = "MissileLockReticle"
+	_lock_root.anchor_left = 0.5
+	_lock_root.anchor_top = 0.5
+	_lock_root.anchor_right = 0.5
+	_lock_root.anchor_bottom = 0.5
+	_lock_root.offset_left = -45.0
+	_lock_root.offset_top = -45.0
+	_lock_root.offset_right = 45.0
+	_lock_root.offset_bottom = 45.0
+	_lock_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lock_root.visible = false
+	add_child(_lock_root)
+
+	var segment_positions: Array[Vector2] = [
+		Vector2(0.0, 0.0), Vector2(0.0, 0.0),
+		Vector2(72.0, 0.0), Vector2(88.0, 0.0),
+		Vector2(0.0, 72.0), Vector2(0.0, 88.0),
+		Vector2(72.0, 88.0), Vector2(88.0, 72.0)
+	]
+	for segment_index: int in range(segment_positions.size()):
+		var corner_segment: ColorRect = ColorRect.new()
+		corner_segment.name = "LockCorner%02d" % segment_index
+		corner_segment.color = Color(0.2, 0.9, 1.0, 0.95)
+		corner_segment.position = segment_positions[segment_index]
+		if segment_index % 2 == 0:
+			corner_segment.size = Vector2(18.0, 2.5)
+		else:
+			corner_segment.size = Vector2(2.5, 18.0)
+		_lock_root.add_child(corner_segment)
+		_lock_corner_segments.append(corner_segment)
+
+	_lock_progress_bar = ColorRect.new()
+	_lock_progress_bar.name = "LockProgress"
+	_lock_progress_bar.position = Vector2(0.0, 69.0)
+	_lock_progress_bar.size = Vector2(0.0, 3.0)
+	_lock_progress_bar.color = Color(0.2, 0.9, 1.0)
+	_lock_root.add_child(_lock_progress_bar)
+
+	_lock_status_label = Label.new()
+	_lock_status_label.name = "LockStatus"
+	_lock_status_label.position = Vector2(-35.0, 94.0)
+	_lock_status_label.size = Vector2(160.0, 24.0)
+	_lock_status_label.add_theme_font_size_override("font_size", 14)
+	_lock_status_label.add_theme_color_override("font_color", Color(0.2, 0.9, 1.0))
+	_lock_root.add_child(_lock_status_label)
+
+	_missile_lock_warning = _create_alert_label(
+		"MissileLockWarning",
+		"WARNING: MISSILE LOCK",
+		24.0,
+		Color(1.0, 0.68, 0.12)
+	)
+	_incoming_missile_warning = _create_alert_label(
+		"IncomingMissileWarning",
+		"INCOMING MISSILE — DEPLOY FLARES",
+		62.0,
+		Color(1.0, 0.12, 0.08)
+	)
+	_respawn_countdown_label = _create_alert_label(
+		"RespawnCountdown",
+		"RESPAWNING IN 3.0s...",
+		106.0,
+		Color(1.0, 0.76, 0.24)
+	)
+	_set_mouse_filter_recursive(_lock_root)
+
+
+func _create_alert_label(
+	node_name: String,
+	message: String,
+	top_offset: float,
+	alert_color: Color
+) -> Label:
+	var alert: Label = Label.new()
+	alert.name = node_name
+	alert.anchor_left = 0.5
+	alert.anchor_right = 0.5
+	alert.offset_left = -280.0
+	alert.offset_right = 280.0
+	alert.offset_top = top_offset
+	alert.offset_bottom = top_offset + 36.0
+	alert.text = message
+	alert.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	alert.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	alert.add_theme_color_override("font_color", alert_color)
+	alert.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0.02))
+	alert.add_theme_constant_override("outline_size", 5)
+	alert.add_theme_font_size_override("font_size", 22)
+	alert.visible = false
+	add_child(alert)
+	return alert
+
+
+func _on_flares_changed(flares_available: bool, cooldown_remaining: float) -> void:
+	if not is_instance_valid(_flare_status_label):
+		return
+	if flares_available:
+		_flare_status_label.text = "FLARES: READY [F / RB]"
+		_flare_status_label.add_theme_color_override(
+			"font_color",
+			Color(0.35, 1.0, 0.48)
+		)
+	else:
+		_flare_status_label.text = "FLARES: %.1fs [F / RB]" % maxf(
+			0.0,
+			cooldown_remaining
+		)
+		_flare_status_label.add_theme_color_override(
+			"font_color",
+			Color(1.0, 0.65, 0.2)
+		)
+
+
+func _on_respawn_countdown_changed(seconds_remaining: float) -> void:
+	_respawn_countdown_remaining = maxf(0.0, seconds_remaining)
+	if not is_instance_valid(_respawn_countdown_label):
+		return
+	_respawn_countdown_label.visible = _respawn_countdown_remaining > 0.0
+	if _respawn_countdown_remaining > 0.0:
+		_respawn_countdown_label.text = "RESPAWNING IN %.1fs..." % (
+			_respawn_countdown_remaining
+		)
+
+
+func _update_combat_hud() -> void:
+	if not is_instance_valid(target_ship):
+		return
+	var missile_mode: bool = target_ship.is_missile_mode
+	crosshair.visible = not missile_mode
+	_lock_root.visible = missile_mode
+	if is_instance_valid(_weapon_mode_label):
+		_weapon_mode_label.text = (
+			"WEAPON: HOMING MISSILE [TAB / LB]"
+			if missile_mode
+			else "WEAPON: PRIMARY CANNONS [TAB / LB]"
+		)
+	if is_instance_valid(_flare_status_label):
+		_on_flares_changed(
+			target_ship.flares_ready,
+			target_ship.flare_cooldown_remaining
+		)
+
+	if missile_mode:
+		var lock_progress: float = clampf(
+			target_ship.missile_lock_progress / BaseShip.MISSILE_LOCK_TIME,
+			0.0,
+			1.0
+		)
+		_lock_root.scale = Vector2.ONE * (1.0 - lock_progress * 0.28)
+		_lock_progress_bar.size.x = 88.0 * lock_progress
+		var lock_is_valid: bool = is_instance_valid(target_ship.missile_lock_target)
+		if lock_is_valid and lock_progress >= 1.0:
+			_lock_status_label.text = "LOCKED"
+			_set_lock_color(Color(1.0, 0.2, 0.16))
+		elif lock_is_valid:
+			_lock_status_label.text = "LOCKING... %d%%" % roundi(lock_progress * 100.0)
+			_set_lock_color(Color(0.2, 0.9, 1.0))
+		else:
+			_lock_status_label.text = "SEARCHING..."
+			_lock_progress_bar.size.x = 0.0
+			_set_lock_color(Color(0.2, 0.9, 1.0))
+
+	var is_being_locked: bool = _is_target_locked()
+	var incoming_missile: bool = _has_incoming_missile()
+	var pulse: float = 0.58 + 0.42 * absf(sin(Time.get_ticks_msec() * 0.012))
+	_missile_lock_warning.visible = is_being_locked
+	_missile_lock_warning.modulate.a = pulse
+	_incoming_missile_warning.visible = incoming_missile
+	_incoming_missile_warning.modulate.a = 0.45 + 0.55 * absf(
+		sin(Time.get_ticks_msec() * 0.025)
+	)
+
+
+func _set_lock_color(lock_color: Color) -> void:
+	for corner_segment: ColorRect in _lock_corner_segments:
+		corner_segment.color = lock_color
+	_lock_progress_bar.color = lock_color
+	_lock_status_label.add_theme_color_override("font_color", lock_color)
+
+
+func _is_target_locked() -> bool:
+	var lock_sources: Array[Node] = get_tree().get_nodes_in_group("missile_lock_source")
+	for source: Node in lock_sources:
+		var locked_target: Node3D = source.get("missile_lock_target") as Node3D
+		var lock_progress: float = float(source.get("missile_lock_progress"))
+		if locked_target == target_ship and lock_progress > 0.0:
+			return true
+	return false
+
+
+func _has_incoming_missile() -> bool:
+	var missiles: Array[Node] = get_tree().get_nodes_in_group("homing_missile")
+	for missile: Node in missiles:
+		var missile_target: Node3D = missile.get("target") as Node3D
+		if missile_target == target_ship:
+			return true
+	return false
+
+
 func _create_waypoint_audio_stream() -> AudioStreamWAV:
 	var audio_stream: AudioStreamWAV = AudioStreamWAV.new()
 	audio_stream.format = AudioStreamWAV.FORMAT_16_BITS
@@ -324,6 +565,17 @@ func _process(_delta: float) -> void:
 		else:
 			boost_label.text = "BOOST [READY]"
 			boost_label.modulate = Color(0.6, 0.7, 0.8, 0.7)
+	if _respawn_countdown_remaining > 0.0:
+		_respawn_countdown_remaining = maxf(
+			0.0,
+			_respawn_countdown_remaining - _delta
+		)
+		if is_instance_valid(_respawn_countdown_label):
+			_respawn_countdown_label.visible = _respawn_countdown_remaining > 0.0
+			_respawn_countdown_label.text = "RESPAWNING IN %.1fs..." % (
+				_respawn_countdown_remaining
+			)
+	_update_combat_hud()
 	_update_waypoint_tracker(_delta)
 
 

@@ -1,13 +1,18 @@
 class_name TestArena
 extends Node3D
 
-const HUB_RADIUS: float = 42.0
 const RACE_CHECKPOINT_COUNT: int = 6
+const TEST_LOCK_ZONE_RADIUS: float = 120.0
+const TEST_LOCK_TURRET_POSITION: Vector3 = Vector3(700.0, 0.0, -850.0)
+const MEDIUM_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateMedium.tscn")
+const LARGE_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateLarge.tscn")
+const CHECKPOINT_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateCheckpoint.tscn")
 
 var match_seed: int = 0
 var active_game_mode: int = SettingsManager.GameMode.RACE
 var checkpoint_gates: Array[FPVGate] = []
 var spawn_transforms: Array[Transform3D] = []
+var local_ship: BaseShip = null
 
 var _player_routes: Dictionary[int, Array] = {}
 var _local_route: Array[FPVGate] = []
@@ -31,6 +36,7 @@ var _loading_seed_label: Label
 var _loading_status_label: Label
 var _loading_progress_bar: ProgressBar
 var _progress_tween: Tween
+var _test_environment_root: Node3D
 
 
 func _ready() -> void:
@@ -106,6 +112,7 @@ func _initialize_arena(seed_value: int, game_mode_value: int) -> void:
 	match active_game_mode:
 		SettingsManager.GameMode.TEST_ENVIRONMENT:
 			SettingsManager.selected_game_mode = SettingsManager.GameMode.TEST_ENVIRONMENT
+			_setup_test_environment()
 			_arena_generated = true
 			_dismiss_loading_overlay()
 			if _flight_rig != null:
@@ -309,7 +316,7 @@ func _set_loading_progress(percent: float, status_text: String) -> void:
 
 
 func _position_local_ship() -> void:
-	var local_ship: BaseShip = get_node_or_null("BaseShip") as BaseShip
+	local_ship = get_node_or_null("BaseShip") as BaseShip
 	if local_ship == null or spawn_transforms.is_empty():
 		return
 	var peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
@@ -351,9 +358,8 @@ func _get_race_player_ids() -> Array[int]:
 
 
 func _initialize_race_gameplay() -> void:
-	var local_ship: BaseShip = get_node_or_null("BaseShip") as BaseShip
 	var flight_hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
-	if local_ship == null or flight_hud == null or _local_route.is_empty():
+	if not is_instance_valid(local_ship) or flight_hud == null or _local_route.is_empty():
 		push_error("TestArena requires a local ship, assigned route, and FlightHUD for race gameplay.")
 		return
 
@@ -362,7 +368,11 @@ func _initialize_race_gameplay() -> void:
 		var gate: FPVGate = gate_value as FPVGate
 		if gate == null:
 			continue
-		if gate.gate_type == FPVGate.GateType.SHIELD or gate.gate_type == FPVGate.GateType.HEALTH:
+		if (
+			gate.gate_type == FPVGate.GateType.SHIELD
+			or gate.gate_type == FPVGate.GateType.HEALTH
+			or gate.gate_type == FPVGate.GateType.FLARES
+		):
 			gate.initialize_powerup_cooldown()
 		if gate.gate_type == FPVGate.GateType.PATH:
 			gate.gate_passed.connect(_on_gate_passed)
@@ -401,7 +411,11 @@ func _send_powerup_gate_states(peer_id: int) -> void:
 		var gate: FPVGate = gate_value as FPVGate
 		if gate == null:
 			continue
-		if gate.gate_type != FPVGate.GateType.SHIELD and gate.gate_type != FPVGate.GateType.HEALTH:
+		if (
+			gate.gate_type != FPVGate.GateType.SHIELD
+			and gate.gate_type != FPVGate.GateType.HEALTH
+			and gate.gate_type != FPVGate.GateType.FLARES
+		):
 			continue
 		gate._receive_powerup_gate_state.rpc_id(
 			peer_id,
@@ -417,65 +431,146 @@ func _set_current_race_target() -> void:
 
 	if _local_route_index < _local_route.size():
 		var target_gate: FPVGate = _local_route[_local_route_index]
-		for checkpoint: FPVGate in checkpoint_gates:
-			checkpoint.set_gate_active(checkpoint == target_gate)
-		flight_hud.set_race_target(
-			target_gate.global_position,
-			"CHECKPOINT %d / %d" % [_local_route_index + 1, RACE_CHECKPOINT_COUNT],
-			"NEXT TARGET"
-		)
-		return
+		if not is_instance_valid(target_gate):
+			push_error(
+				"TestArena route lost checkpoint %d; switching to the return-to-spawn leg."
+				% (_local_route_index + 1)
+			)
+			_local_route_index = _local_route.size()
+		else:
+			for checkpoint: FPVGate in checkpoint_gates:
+				if is_instance_valid(checkpoint):
+					checkpoint.set_gate_active(checkpoint == target_gate)
+			if is_instance_valid(local_ship):
+				local_ship.set_race_respawn_destination(target_gate, spawn_transforms)
+			flight_hud.set_race_target(
+				target_gate.global_position,
+				"CHECKPOINT %d / %d" % [_local_route_index + 1, RACE_CHECKPOINT_COUNT],
+				"NEXT TARGET"
+			)
+			return
 
 	for checkpoint: FPVGate in checkpoint_gates:
-		checkpoint.set_gate_active(false)
+		if is_instance_valid(checkpoint):
+			checkpoint.set_gate_active(false)
+	if is_instance_valid(local_ship):
+		local_ship.set_race_respawn_destination(null, spawn_transforms)
 	_brighten_spawn_sphere()
 	flight_hud.set_race_target(Vector3.ZERO, "FINAL: RETURN TO SPAWN", "RETURN TO SPAWN")
 
 
 func _brighten_spawn_sphere() -> void:
+	if not is_instance_valid(_generated_arena):
+		return
 	var spawn_sphere: Node3D = _generated_arena.get_node_or_null(
 		"CentralSpawnHub/SpawnSphere"
 	) as Node3D
 	if spawn_sphere == null:
-		push_error("TestArena could not find the central Spawn Sphere.")
 		return
-	var sphere_mesh: MeshInstance3D = spawn_sphere.get_node_or_null(
-		"TranslucentSphere"
-	) as MeshInstance3D
-	var wire_mesh: MeshInstance3D = spawn_sphere.get_node_or_null(
-		"GeodesicWireframe"
-	) as MeshInstance3D
-	if sphere_mesh == null or wire_mesh == null:
-		push_error("TestArena found an incomplete central Spawn Sphere.")
-		return
+	var mesh_values: Array[Node] = spawn_sphere.find_children(
+		"*", "MeshInstance3D", true, false
+	)
+	var sphere_material: StandardMaterial3D
+	var wire_material: StandardMaterial3D
+	for mesh_value: Node in mesh_values:
+		var mesh_instance: MeshInstance3D = mesh_value as MeshInstance3D
+		if mesh_instance == null:
+			continue
+		var original_material: Material = mesh_instance.material_override
+		if original_material == null and mesh_instance.mesh != null:
+			if mesh_instance.mesh.get_surface_count() > 0:
+				original_material = mesh_instance.get_active_material(0)
+				if original_material == null:
+					original_material = mesh_instance.mesh.surface_get_material(0)
+		var material: StandardMaterial3D = StandardMaterial3D.new()
+		if original_material is StandardMaterial3D:
+			var duplicated_material: StandardMaterial3D = (
+				original_material.duplicate() as StandardMaterial3D
+			)
+			if duplicated_material != null:
+				material = duplicated_material
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.emission_enabled = true
+		mesh_instance.material_override = material
+		if mesh_instance.name == "GeodesicWireframe":
+			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			material.albedo_color = Color(1.0, 0.82, 0.2, 0.9)
+			material.emission = Color(1.0, 0.66, 0.08)
+			material.emission_energy_multiplier = 3.2
+			wire_material = material
+		else:
+			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			material.cull_mode = BaseMaterial3D.CULL_DISABLED
+			material.albedo_color = Color(1.0, 0.72, 0.12, 0.2)
+			material.emission = Color(1.0, 0.62, 0.08)
+			material.emission_energy_multiplier = 1.4
+			sphere_material = material
 
-	var sphere_material: StandardMaterial3D = (
-		sphere_mesh.material_override.duplicate() as StandardMaterial3D
-	)
-	var wire_material: StandardMaterial3D = (
-		wire_mesh.material_override.duplicate() as StandardMaterial3D
-	)
-	sphere_mesh.material_override = sphere_material
-	wire_mesh.material_override = wire_material
-	sphere_material.albedo_color = Color(1.0, 0.72, 0.12, 0.2)
-	sphere_material.emission = Color(1.0, 0.62, 0.08)
-	sphere_material.emission_energy_multiplier = 1.4
-	wire_material.albedo_color = Color(1.0, 0.82, 0.2, 0.9)
-	wire_material.emission = Color(1.0, 0.66, 0.08)
-	wire_material.emission_energy_multiplier = 3.2
+	if sphere_material == null and wire_material == null:
+		return
 	if _spawn_pulse_tween != null and _spawn_pulse_tween.is_running():
 		_spawn_pulse_tween.kill()
 	_spawn_pulse_tween = create_tween().set_loops()
-	_spawn_pulse_tween.tween_property(sphere_material, "emission_energy_multiplier", 2.4, 0.8)
-	_spawn_pulse_tween.tween_property(sphere_material, "emission_energy_multiplier", 1.0, 0.8)
-	_spawn_pulse_tween.parallel().tween_property(wire_material, "emission_energy_multiplier", 5.0, 0.8)
-	_spawn_pulse_tween.tween_property(wire_material, "emission_energy_multiplier", 2.5, 0.8)
+	if sphere_material != null and wire_material != null:
+		_spawn_pulse_tween.tween_property(
+			sphere_material,
+			"emission_energy_multiplier",
+			2.4,
+			0.8
+		)
+		_spawn_pulse_tween.parallel().tween_property(
+			wire_material,
+			"emission_energy_multiplier",
+			5.0,
+			0.8
+		)
+		_spawn_pulse_tween.tween_property(
+			sphere_material,
+			"emission_energy_multiplier",
+			1.0,
+			0.8
+		)
+		_spawn_pulse_tween.parallel().tween_property(
+			wire_material,
+			"emission_energy_multiplier",
+			2.5,
+			0.8
+		)
+	elif sphere_material != null:
+		_spawn_pulse_tween.tween_property(
+			sphere_material,
+			"emission_energy_multiplier",
+			2.4,
+			0.8
+		)
+		_spawn_pulse_tween.tween_property(
+			sphere_material,
+			"emission_energy_multiplier",
+			1.0,
+			0.8
+		)
+	elif wire_material != null:
+		_spawn_pulse_tween.tween_property(
+			wire_material,
+			"emission_energy_multiplier",
+			5.0,
+			0.8
+		)
+		_spawn_pulse_tween.tween_property(
+			wire_material,
+			"emission_energy_multiplier",
+			2.5,
+			0.8
+		)
 
 
 func _on_gate_passed(ship: BaseShip, gate: FPVGate) -> void:
 	if ship != get_node_or_null("BaseShip") or _race_finished:
 		return
-	if _local_route_index >= _local_route.size() or _local_route[_local_route_index] != gate:
+	if _local_route_index >= _local_route.size() or not is_instance_valid(gate):
+		return
+	var expected_gate: FPVGate = _local_route[_local_route_index]
+	if not is_instance_valid(expected_gate) or expected_gate != gate:
 		return
 	_local_route_index += 1
 	var flight_hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
@@ -488,18 +583,185 @@ func _on_gate_passed(ship: BaseShip, gate: FPVGate) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if active_game_mode != SettingsManager.GameMode.RACE or _race_finished or _local_route.is_empty():
+	if (
+		active_game_mode != SettingsManager.GameMode.RACE
+		or not _race_gameplay_ready
+		or _race_finished
+		or _local_route.is_empty()
+	):
 		return
 	if _local_route_index < _local_route.size():
 		var target_gate: FPVGate = _local_route[_local_route_index]
+		if not is_instance_valid(target_gate):
+			_set_current_race_target()
+			return
 		var flight_hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
 		if flight_hud != null:
 			flight_hud.update_race_target_position(target_gate.global_position)
 		return
 
-	var local_ship: BaseShip = get_node_or_null("BaseShip") as BaseShip
-	if local_ship != null and local_ship.global_position.length() <= HUB_RADIUS:
+	if (
+		is_instance_valid(local_ship)
+		and (
+			local_ship.global_position.distance_to(Vector3.ZERO)
+			<= ArenaGenerator.HUB_RADIUS + 6.0
+		)
+	):
 		_finish_race()
+
+
+func _setup_test_environment() -> void:
+	var reference_objects: Node = get_node_or_null("ReferenceObjects")
+	if reference_objects != null:
+		remove_child(reference_objects)
+		reference_objects.free()
+
+	var legacy_course: Node = get_node_or_null("Landmarks/RaceCourse")
+	if legacy_course != null:
+		var landmarks: Node = legacy_course.get_parent()
+		landmarks.remove_child(legacy_course)
+		legacy_course.free()
+	var celestial_bodies: Node = get_node_or_null("Landmarks/CelestialBodies")
+	if celestial_bodies != null:
+		for child: Node in celestial_bodies.get_children():
+			if child.name.to_lower().begins_with("moon"):
+				celestial_bodies.remove_child(child)
+				child.free()
+
+	var legacy_dummies: Node = get_node_or_null("TargetDummies")
+	if legacy_dummies != null:
+		remove_child(legacy_dummies)
+		legacy_dummies.free()
+
+	_test_environment_root = Node3D.new()
+	_test_environment_root.name = "TestEnvironmentZones"
+	add_child(_test_environment_root)
+	_create_test_gate_showcase()
+	_create_test_moon_cluster()
+	_create_test_target_range()
+
+
+func _create_test_gate_showcase() -> void:
+	_create_test_zone_label(
+		"GATE SHOWCASE",
+		Vector3(0.0, 27.0, -520.0),
+		Color(0.25, 0.88, 1.0)
+	)
+	var gate_types: Array[FPVGate.GateType] = [
+		FPVGate.GateType.SHIELD,
+		FPVGate.GateType.HEALTH,
+		FPVGate.GateType.FLARES,
+		FPVGate.GateType.PATH
+	]
+	var gate_sizes: Array[FPVGate.GateSize] = [
+		FPVGate.GateSize.MEDIUM,
+		FPVGate.GateSize.LARGE,
+		FPVGate.GateSize.CHECKPOINT
+	]
+	var gate_index: int = 0
+	for gate_type: FPVGate.GateType in gate_types:
+		for gate_size: FPVGate.GateSize in gate_sizes:
+			var gate_scene: PackedScene = MEDIUM_GATE_SCENE
+			match gate_size:
+				FPVGate.GateSize.LARGE:
+					gate_scene = LARGE_GATE_SCENE
+				FPVGate.GateSize.CHECKPOINT:
+					gate_scene = CHECKPOINT_GATE_SCENE
+			var gate: FPVGate = gate_scene.instantiate() as FPVGate
+			if gate == null:
+				push_error("TestArena could not create a gate showcase gate.")
+				return
+			gate.name = "ShowcaseGate%02d" % (gate_index + 1)
+			gate.gate_type = gate_type
+			gate.gate_size = gate_size
+			gate.position = Vector3((float(gate_index) - 5.5) * 50.0, 0.0, -520.0)
+			gate.rotation = Vector3.ZERO
+			_test_environment_root.add_child(gate)
+			gate.set_gate_active(true)
+			gate_index += 1
+
+
+func _create_test_moon_cluster() -> void:
+	_create_test_zone_label(
+		"PLANET / MOON FLIGHT ZONE",
+		Vector3(-470.0, 95.0, -650.0),
+		Color(0.72, 0.82, 1.0)
+	)
+	var moon_sizes: Array[float] = [0.45, 0.8, 1.2, 1.7, 2.4]
+	var moon_positions: Array[Vector3] = [
+		Vector3(-470.0, 0.0, -560.0),
+		Vector3(-420.0, 24.0, -610.0),
+		Vector3(-500.0, -32.0, -660.0),
+		Vector3(-430.0, -12.0, -720.0),
+		Vector3(-535.0, 42.0, -770.0)
+	]
+	var moon_material: StandardMaterial3D = StandardMaterial3D.new()
+	moon_material.albedo_color = Color(0.58, 0.63, 0.72)
+	moon_material.roughness = 0.88
+	for moon_index: int in range(moon_sizes.size()):
+		var moon: StaticBody3D = StaticBody3D.new()
+		moon.name = "ManeuverMoon%02d" % (moon_index + 1)
+		moon.position = moon_positions[moon_index]
+		moon.scale = Vector3.ONE * moon_sizes[moon_index]
+		moon.collision_layer = 1
+		moon.collision_mask = 0
+
+		var moon_mesh: SphereMesh = SphereMesh.new()
+		moon_mesh.radius = 18.0
+		moon_mesh.height = 36.0
+		moon_mesh.radial_segments = 24
+		moon_mesh.rings = 12
+		var visual: MeshInstance3D = MeshInstance3D.new()
+		visual.name = "MoonVisual"
+		visual.mesh = moon_mesh
+		visual.material_override = moon_material
+		moon.add_child(visual)
+
+		var collider: CollisionShape3D = CollisionShape3D.new()
+		var sphere: SphereShape3D = SphereShape3D.new()
+		sphere.radius = moon_mesh.radius
+		collider.shape = sphere
+		moon.add_child(collider)
+		_test_environment_root.add_child(moon)
+
+
+func _create_test_target_range() -> void:
+	_create_test_zone_label(
+		"TARGET PRACTICE",
+		TEST_LOCK_TURRET_POSITION + Vector3(0.0, 160.0, 0.0),
+		Color(1.0, 0.38, 0.22)
+	)
+	var target_positions: Array[Vector3] = [
+		Vector3(650.0, 0.0, -850.0),
+		Vector3(680.0, 25.0, -820.0),
+		Vector3(740.0, -18.0, -880.0),
+		TEST_LOCK_TURRET_POSITION
+	]
+	for target_index: int in range(target_positions.size()):
+		var target_dummy: TargetDummy = TargetDummy.new()
+		target_dummy.name = "TargetDummy%02d" % (target_index + 1)
+		target_dummy.position = target_positions[target_index]
+		target_dummy.moves_slowly = target_index == 1 or target_index == 2
+		target_dummy.simulates_lock = target_index == target_positions.size() - 1
+		if target_dummy.simulates_lock:
+			target_dummy.engagement_zone_radius = TEST_LOCK_ZONE_RADIUS
+		_test_environment_root.add_child(target_dummy)
+
+
+func _create_test_zone_label(
+	label_text: String,
+	label_position: Vector3,
+	label_color: Color
+) -> void:
+	var zone_label: Label3D = Label3D.new()
+	zone_label.text = label_text
+	zone_label.position = label_position
+	zone_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	zone_label.font_size = 48
+	zone_label.pixel_size = 0.025
+	zone_label.outline_size = 8
+	zone_label.modulate = label_color
+	_test_environment_root.add_child(zone_label)
 
 
 func _finish_race() -> void:
@@ -510,6 +772,11 @@ func _finish_race() -> void:
 	var elapsed_seconds: float = float(Time.get_ticks_msec() - _race_start_msec) / 1000.0
 	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
 		_submit_race_finish.rpc_id(1, local_peer_id, elapsed_seconds)
+		_race_finish_times[local_peer_id] = elapsed_seconds
+		var flight_rig: PCRig = get_node_or_null("PCRig") as PCRig
+		if flight_rig != null:
+			flight_rig.set_controls_paused(true)
+		_show_race_standings(_race_finish_times)
 		return
 	_record_race_finish(local_peer_id, elapsed_seconds)
 
@@ -616,7 +883,7 @@ func _show_race_standings(finish_times: Dictionary[int, float]) -> void:
 	var local_peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
 	var placement: int = sorted_players.find(local_peer_id) + 1
 	var elapsed_seconds: float = finish_times.get(local_peer_id, 0.0)
-	var player_count: int = maxi(1, NetworkManager.player_scores.size())
+	var player_count: int = maxi(1, _get_race_player_ids().size())
 	var result_label: Label = Label.new()
 	result_label.text = "PLACEMENT  %d / %d     |     TIME  %s" % [
 		placement,

@@ -10,7 +10,7 @@ const CHECKPOINT_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGat
 
 const CANONICAL_MOON_RADIUS: float = 18.0
 const OBSTACLE_COLLISION_LAYER: int = 1
-const HUB_RADIUS: float = 42.0
+const HUB_RADIUS: float = SpawnHub.HUB_RADIUS
 const SPAWN_RADIUS: float = 24.0
 const SAFE_ZONE_RADIUS: float = 125.0
 const CHECKPOINT_MIN_RADIUS: float = 620.0
@@ -23,8 +23,8 @@ const MOON_MIN_CLEARANCE: float = 14.0
 const MOON_GATE_CLEARANCE: float = 28.0
 const MOON_MAX_ATTEMPTS: int = 220
 const MOON_YIELD_INTERVAL: int = 16
-const POWER_GATE_MIN_RADIUS: float = 150.0
-const POWER_GATE_MAX_RADIUS: float = 490.0
+const POWER_GATE_MIN_RADIUS: float = 155.0
+const POWER_GATE_MAX_RADIUS: float = 470.0
 const POWER_GATE_MIN_CLEARANCE: float = 42.0
 const MAX_ATTEMPTS: int = 150
 
@@ -145,7 +145,8 @@ func generate_player_routes(
 		return {}
 
 	route_average_distances.sort()
-	var target_distance: float = route_average_distances[route_average_distances.size() / 2]
+	var median_index: int = floori(float(route_average_distances.size()) / 2.0)
+	var target_distance: float = route_average_distances[median_index]
 	var selected_route_indices: Array[int] = []
 	for peer_id: int in player_ids:
 		var spawn_index: int = posmod(peer_id - 1, spawn_transforms.size())
@@ -312,9 +313,15 @@ func _build_moon_assets() -> bool:
 	crater_texture.noise = crater_noise
 	crater_texture.color_ramp = crater_ramp
 	_moon_material.albedo_texture = crater_texture
-	_moon_material.bump_enabled = true
-	_moon_material.bump_texture = crater_texture
-	_moon_material.bump_scale = 4.0
+	var crater_normal_texture: NoiseTexture2D = NoiseTexture2D.new()
+	crater_normal_texture.width = 256
+	crater_normal_texture.height = 256
+	crater_normal_texture.noise = crater_noise
+	crater_normal_texture.color_ramp = crater_ramp
+	crater_normal_texture.as_normal_map = true
+	_moon_material.normal_enabled = true
+	_moon_material.normal_texture = crater_normal_texture
+	_moon_material.normal_scale = 4.0
 	return true
 
 
@@ -658,18 +665,21 @@ func _random_moon_position() -> Vector3:
 
 func _generate_power_up_gates(parent: Node3D, tree: SceneTree) -> bool:
 	var gate_count: int = _rng.randi_range(14, 18)
-	var first_gate_type: int = FPVGate.GateType.SHIELD
-	if _rng.randi_range(0, 1) == 1:
-		first_gate_type = FPVGate.GateType.HEALTH
+	var powerup_types: Array[int] = [
+		FPVGate.GateType.SHIELD,
+		FPVGate.GateType.HEALTH,
+		FPVGate.GateType.FLARES
+	]
+	var first_type_index: int = _rng.randi_range(0, powerup_types.size() - 1)
 
 	for gate_index: int in range(gate_count):
-		var gate_size_index: int = _rng.randi_range(
+		var gate_size_index: FPVGate.GateSize = _rng.randi_range(
 			FPVGate.GateSize.MEDIUM,
 			FPVGate.GateSize.LARGE
-		)
+		) as FPVGate.GateSize
 		var gate_radius: float = (
 			FPVGate.BASE_TRIGGER_RADIUS
-			* FPVGate.GATE_SCALE_FACTORS[gate_size_index]
+			* FPVGate.GATE_SCALE_FACTORS[int(gate_size_index)]
 		)
 		var candidate: Vector3 = Vector3.ZERO
 		var accepted: bool = false
@@ -686,13 +696,9 @@ func _generate_power_up_gates(parent: Node3D, tree: SceneTree) -> bool:
 			push_error("ArenaGenerator could not place all inner power-up gates.")
 			return false
 
-		var gate_type: int = first_gate_type
-		if gate_index % 2 == 1:
-			gate_type = (
-				FPVGate.GateType.HEALTH
-				if first_gate_type == FPVGate.GateType.SHIELD
-				else FPVGate.GateType.SHIELD
-			)
+		var gate_type: FPVGate.GateType = powerup_types[
+			(first_type_index + gate_index) % powerup_types.size()
+		] as FPVGate.GateType
 		var gate: FPVGate = _create_gate(
 			parent,
 			"PowerUpGate%02d" % (gate_index + 1),
@@ -702,10 +708,13 @@ func _generate_power_up_gates(parent: Node3D, tree: SceneTree) -> bool:
 		)
 		if gate == null:
 			return false
-		if gate_type == FPVGate.GateType.SHIELD:
-			gate.effect_amount = 50.0
-		else:
-			gate.effect_amount = 40.0
+		match gate_type:
+			FPVGate.GateType.SHIELD:
+				gate.effect_amount = 50.0
+			FPVGate.GateType.HEALTH:
+				gate.effect_amount = 40.0
+			FPVGate.GateType.FLARES:
+				gate.effect_amount = 0.0
 
 		_power_gate_positions.append(candidate)
 		_power_gate_radii.append(gate.gate_inner_radius)
@@ -741,8 +750,8 @@ func _create_gate(
 	parent: Node3D,
 	gate_name: String,
 	gate_position: Vector3,
-	gate_size_index: int,
-	gate_type: int
+	gate_size_index: FPVGate.GateSize,
+	gate_type: FPVGate.GateType
 ) -> FPVGate:
 	var gate_scene: PackedScene = MEDIUM_GATE_SCENE
 	match gate_size_index:
@@ -756,30 +765,33 @@ func _create_gate(
 		push_error("ArenaGenerator could not instantiate gate '%s'." % gate_name)
 		return null
 	gate.name = gate_name
-	match gate_size_index:
-		FPVGate.GateSize.LARGE:
-			gate.gate_size = FPVGate.GateSize.LARGE
-		FPVGate.GateSize.CHECKPOINT:
-			gate.gate_size = FPVGate.GateSize.CHECKPOINT
-		_:
-			gate.gate_size = FPVGate.GateSize.MEDIUM
-	match gate_type:
-		FPVGate.GateType.SHIELD:
-			gate.gate_type = FPVGate.GateType.SHIELD
-		FPVGate.GateType.HEALTH:
-			gate.gate_type = FPVGate.GateType.HEALTH
-		_:
-			gate.gate_type = FPVGate.GateType.PATH
+	gate.gate_size = gate_size_index
+	gate.gate_type = gate_type
 	parent.add_child(gate)
 	gate.position = gate_position
 	if gate_size_index == FPVGate.GateSize.CHECKPOINT:
 		var dir_to_center: Vector3 = (Vector3.ZERO - gate.global_position).normalized()
 		gate.look_at(Vector3.ZERO, _safe_up_for_direction(dir_to_center))
 	else:
-		gate.rotation = Vector3(
-			_rng.randf_range(0.0, TAU),
-			_rng.randf_range(0.0, TAU),
-			_rng.randf_range(0.0, TAU)
+		var radial_direction: Vector3 = gate_position.normalized()
+		var tangent_direction: Vector3 = radial_direction.cross(Vector3.UP)
+		if tangent_direction.length_squared() < 0.0001:
+			tangent_direction = radial_direction.cross(Vector3.RIGHT)
+		tangent_direction = tangent_direction.normalized()
+		var gate_up: Vector3 = tangent_direction.cross(radial_direction).normalized()
+		var tilt_angle: float = _rng.randf_range(
+			-deg_to_rad(15.0),
+			deg_to_rad(15.0)
+		)
+		var facing_direction: Vector3 = tangent_direction.rotated(gate_up, tilt_angle).normalized()
+		var roll_angle: float = _rng.randf_range(
+			-deg_to_rad(15.0),
+			deg_to_rad(15.0)
+		)
+		var up_direction: Vector3 = gate_up.rotated(facing_direction, roll_angle)
+		gate.look_at(
+			gate.global_position + facing_direction,
+			up_direction
 		)
 	return gate
 

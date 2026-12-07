@@ -34,6 +34,7 @@ var _virtual_mouse_stick: Vector2 = Vector2.ZERO
 var _shake_intensity: float = 0.0
 var _camera_shake_scale: float = 1.0
 var _controls_paused: bool = false
+var _missile_mode_selected: bool = false
 var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 const MOUSE_STICK_RADIUS: float = 180.0
@@ -54,6 +55,7 @@ func _ready() -> void:
 	if target_ship:
 		var selected_ship_index: int = clampi(SettingsManager.selected_ship_index, 0, 2)
 		var peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+		_missile_mode_selected = target_ship.is_missile_mode
 		target_ship.owner_peer_id = peer_id
 		target_ship.set_multiplayer_authority(peer_id)
 		target_ship.set_selected_ship_index(selected_ship_index)
@@ -165,6 +167,18 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 
+	if event.is_action_pressed("toggle_weapon_mode"):
+		_missile_mode_selected = not _missile_mode_selected
+		if target_ship != null:
+			target_ship.set_missile_mode(_missile_mode_selected)
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("deploy_flares"):
+		if target_ship != null:
+			target_ship.deploy_flares()
+		get_viewport().set_input_as_handled()
+		return
+
 	if event is InputEventMouseButton and event.pressed:
 		if mouse_flight_enabled and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -219,7 +233,14 @@ func _physics_process(delta: float) -> void:
 
 	# Mouse capture is released by the pause overlay and restored on resume.
 	if _controls_paused or _is_menu_open():
-		_dispatch_control_input(0.0, Vector2.ZERO, Vector3.ZERO, false, false)
+		_dispatch_control_input(
+			0.0,
+			Vector2.ZERO,
+			Vector3.ZERO,
+			false,
+			false,
+			_missile_mode_selected
+		)
 		return
 
 	var mouse_steering: Vector2 = _get_virtual_mouse_steering(delta)
@@ -277,7 +298,14 @@ func _physics_process(delta: float) -> void:
 	var boosting: bool = Input.is_action_pressed("boost") or _is_gamepad_boost_pressed()
 	var fire: bool = Input.is_action_pressed("fire_primary")
 
-	_dispatch_control_input(throttle, strafe, rotation_input, boosting, fire)
+	_dispatch_control_input(
+		throttle,
+		strafe,
+		rotation_input,
+		boosting,
+		fire,
+		_missile_mode_selected
+	)
 
 
 func _dispatch_control_input(
@@ -285,16 +313,25 @@ func _dispatch_control_input(
 	strafe: Vector2,
 	rotation_input: Vector3,
 	boosting: bool,
-	fire: bool
+	fire: bool,
+	missile_mode: bool
 ) -> void:
 	if multiplayer.has_multiplayer_peer():
-		target_ship._sync_input.rpc(throttle, strafe, rotation_input, boosting, fire)
+		target_ship._sync_input.rpc(
+			throttle,
+			strafe,
+			rotation_input,
+			boosting,
+			fire,
+			missile_mode
+		)
 	else:
 		target_ship.throttle_input = throttle
 		target_ship.strafe_input = strafe
 		target_ship.rotation_input = rotation_input
 		target_ship.is_boosting = boosting
 		target_ship.fire_primary_input = fire
+		target_ship.is_missile_mode = missile_mode
 
 
 func _is_menu_open() -> bool:

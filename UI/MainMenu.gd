@@ -3,6 +3,8 @@ extends Control
 
 ## Dark sci-fi main menu supporting both Steam P2P and local ENet networking.
 
+var _connected_joypads: Array[int] = []
+
 @onready var ip_input: LineEdit = %IPInput
 @onready var status_label: Label = %StatusLabel
 @onready var host_local_button: Button = %HostLocalButton
@@ -46,6 +48,9 @@ var _mode_return_focus: Control
 var _pending_host_action: Callable = Callable()
 
 func _ready() -> void:
+	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
+		Input.joy_connection_changed.connect(_on_joy_connection_changed)
+	_refresh_connected_joypads()
 	host_local_button.pressed.connect(_on_host_local_pressed)
 	join_local_button.pressed.connect(_on_join_local_pressed)
 	settings_button.pressed.connect(_on_settings_pressed)
@@ -81,6 +86,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_refresh_connected_joypads()
 	ship_preview_pivot.rotate_y(0.45 * delta)
 	preview_gate.rotate_y(0.12 * delta)
 	if get_viewport().gui_get_focus_owner() == null and _has_active_joypad_input():
@@ -125,7 +131,7 @@ func _find_first_visible_enabled_button(node: Node) -> BaseButton:
 
 
 func _has_active_joypad_input() -> bool:
-	for device_id: int in Input.get_connected_joypads():
+	for device_id: int in _connected_joypads:
 		for axis_index: int in range(JOY_AXIS_MAX):
 			if absf(Input.get_joy_axis(device_id, axis_index)) > 0.1:
 				return true
@@ -133,6 +139,16 @@ func _has_active_joypad_input() -> bool:
 			if Input.is_joy_button_pressed(device_id, button_index):
 				return true
 	return false
+
+
+func _on_joy_connection_changed(_device_id: int, connected: bool) -> void:
+	_refresh_connected_joypads()
+	if connected and get_viewport().gui_get_focus_owner() == null:
+		_focus_first_visible_button()
+
+
+func _refresh_connected_joypads() -> void:
+	_connected_joypads = Input.get_connected_joypads()
 
 
 func _configure_menu_focus() -> void:
