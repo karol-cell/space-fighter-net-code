@@ -200,6 +200,8 @@ func fulfill_pending_ship_requests() -> void:
 		current_scene == null
 		or not current_scene.is_node_ready()
 		or not current_scene.has_method("handle_player_ship_request")
+		or not current_scene.has_method("is_arena_setup_complete")
+		or not bool(current_scene.call("is_arena_setup_complete"))
 	):
 		return
 	for peer_id_value: Variant in pending_ship_requests.keys():
@@ -230,6 +232,10 @@ func send_ship_snapshot(
 ) -> void:
 	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		return
+	print(
+		"[SteamNet] Sending snapshot peer=%d ship=Ship_%d dead=%s"
+		% [peer_id, ship_owner_peer_id, str(dead)]
+	)
 	_receive_ship_snapshot.rpc_id(
 		peer_id,
 		ship_owner_peer_id,
@@ -256,6 +262,10 @@ func _receive_ship_snapshot(
 		return
 	var current_scene: Node = get_tree().current_scene
 	if current_scene != null and current_scene.has_method("apply_ship_snapshot"):
+		print(
+			"[SteamNet] Received snapshot ship=Ship_%d"
+			% ship_owner_peer_id
+		)
 		current_scene.call(
 			"apply_ship_snapshot",
 			ship_owner_peer_id,
@@ -266,11 +276,32 @@ func _receive_ship_snapshot(
 			shield,
 			dead
 		)
+	else:
+		print("[SteamNet] Snapshot could not be applied: no active TestArena.")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func request_full_sync() -> void:
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id <= 1 or not active_arena_peers.has(sender_id):
+		print("[SteamNet] Ignoring full-sync request from inactive peer=%d" % sender_id)
+		return
+	var current_scene: Node = get_tree().current_scene
+	if current_scene == null or not current_scene.has_method("send_full_sync_to_peer"):
+		print("[SteamNet] Cannot send full sync: no active TestArena.")
+		return
+	current_scene.call("send_full_sync_to_peer", sender_id)
 
 
 func remove_ship_replica(peer_id: int, owner_peer_id: int) -> void:
 	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		return
+	print(
+		"[SteamNet] Sending replica removal peer=%d ship=Ship_%d"
+		% [peer_id, owner_peer_id]
+	)
 	_receive_ship_removal.rpc_id(peer_id, owner_peer_id)
 
 
@@ -278,6 +309,7 @@ func remove_ship_replica(peer_id: int, owner_peer_id: int) -> void:
 func _receive_ship_removal(owner_peer_id: int) -> void:
 	if multiplayer.is_server():
 		return
+	print("[SteamNet] Received replica removal ship=Ship_%d" % owner_peer_id)
 	var current_scene: Node = get_tree().current_scene
 	if current_scene != null and current_scene.has_method("remove_ship_replica"):
 		current_scene.call("remove_ship_replica", owner_peer_id)
@@ -330,6 +362,8 @@ func _receive_ship_state(
 			shield,
 			dead
 		)
+	else:
+		print("[SteamNet] Ship state received without an active TestArena.")
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")

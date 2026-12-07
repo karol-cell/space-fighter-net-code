@@ -14,6 +14,10 @@ var _spawn_slots: Dictionary = {}
 var _local_ship_received: bool = false
 var _host_ship_received: bool = false
 var _ship_sync_retry_timer: float = 0.0
+var _full_sync_request_pending: bool = false
+var _full_sync_retry_timer: float = 0.0
+var _arena_setup_complete: bool = false
+var _pending_ship_snapshots: Array[Callable] = []
 
 func _ready() -> void:
 	_configure_celestial_lighting()
@@ -27,35 +31,82 @@ func _ready() -> void:
 			_arena_ready_peer_ids[1] = true
 			NetworkManager.register_arena_peer(1)
 			_spawn_ship(1)
-			NetworkManager.call_deferred("fulfill_pending_ship_requests")
 		else:
-			_request_local_ship_sync()
-			call_deferred("_bind_local_ship_when_ready")
+			print("[SteamNet] Client arena setup started; delaying ship request until ready.")
+		call_deferred("_finish_arena_setup")
 	else:
 		_spawn_ship(1)
-		call_deferred("_bind_local_ship_when_ready")
+		call_deferred("_finish_arena_setup")
 
 
 func _process(delta: float) -> void:
 	if (
-		not multiplayer.has_multiplayer_peer()
+		not _arena_setup_complete
+		or not multiplayer.has_multiplayer_peer()
 		or multiplayer.is_server()
-		or (_local_ship_received and _host_ship_received)
 	):
 		return
+
+	if _full_sync_request_pending:
+		_full_sync_retry_timer -= delta
+		if _full_sync_retry_timer <= 0.0:
+			_full_sync_request_pending = false
+			_request_full_sync()
+
+	if _local_ship_received and _host_ship_received:
+		return
+
 	_ship_sync_retry_timer -= delta
 	if _ship_sync_retry_timer <= 0.0:
 		_request_local_ship_sync()
 
 
+func _finish_arena_setup() -> void:
+	_arena_setup_complete = true
+	print("[SteamNet] TestArena setup complete; applying %d queued snapshots." % _pending_ship_snapshots.size())
+	for snapshot_apply: Callable in _pending_ship_snapshots:
+		snapshot_apply.call()
+	_pending_ship_snapshots.clear()
+
+	if multiplayer.has_multiplayer_peer():
+		if multiplayer.is_server():
+			NetworkManager.call_deferred("fulfill_pending_ship_requests")
+		else:
+			_request_local_ship_sync()
+			call_deferred("_bind_local_ship_when_ready")
+	else:
+		call_deferred("_bind_local_ship_when_ready")
+
+
+func is_arena_setup_complete() -> bool:
+	return _arena_setup_complete
+
+
 func _request_local_ship_sync() -> void:
-	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
+	if (
+		not _arena_setup_complete
+		or not multiplayer.has_multiplayer_peer()
+		or multiplayer.is_server()
+	):
 		return
 	NetworkManager.request_player_ship.rpc_id(
 		1,
 		clampi(SettingsManager.selected_ship_index, 0, 2)
 	)
 	_ship_sync_retry_timer = 1.0
+
+
+func _request_full_sync() -> void:
+	if (
+		not _arena_setup_complete
+		or not multiplayer.has_multiplayer_peer()
+		or multiplayer.is_server()
+		or _full_sync_request_pending
+	):
+		return
+	NetworkManager.request_full_sync.rpc_id(1)
+	_full_sync_request_pending = true
+	_full_sync_retry_timer = 2.0
 
 
 func _on_player_disconnected(peer_id: int) -> void:
@@ -65,9 +116,9 @@ func _on_player_disconnected(peer_id: int) -> void:
 
 
 func handle_player_ship_request(peer_id: int, requested_ship_index: int) -> void:
-	if not multiplayer.is_server() or peer_id <= 1:
+	if not multiplayer.is_server() or peer_id <= 1 or not _arena_setup_complete:
 		return
-	_arena_ready_peer_ids[peer_id] = true
+	print("[SteamNet] Arena-ready handshake accepted from peer=%d." % peer_id)
 	if _find_ship(1) == null:
 		_spawn_ship(1)
 	var ship_index: int = clampi(requested_ship_index, 0, 2)
@@ -78,6 +129,7 @@ func handle_player_ship_request(peer_id: int, requested_ship_index: int) -> void
 	elif requested_ship.selected_ship_index != ship_index:
 		requested_ship.set_selected_ship_index(ship_index)
 
+	_arena_ready_peer_ids[peer_id] = true
 	_send_ship_snapshots(peer_id)
 	NetworkManager.register_arena_peer(peer_id)
 
@@ -113,7 +165,7 @@ func _spawn_ship(peer_id: int, requested_ship_index: int = -1) -> void:
 func _announce_ship_to_active_peers(ship: BaseShip) -> void:
 	for peer_id_value: Variant in _arena_ready_peer_ids.keys():
 		var peer_id: int = int(peer_id_value)
-		if peer_id == 1:
+		if peer_id == 1 or peer_id == ship.owner_peer_id:
 			continue
 		NetworkManager.send_ship_snapshot(
 			peer_id,
@@ -170,6 +222,7 @@ func _despawn_ship(peer_id: int) -> void:
 	_spawn_slots.erase(peer_id)
 	var ship: BaseShip = _find_ship(peer_id)
 	if ship:
+		print("[SteamNet] Removing server ship replica Ship_%d." % peer_id)
 		if multiplayer.has_multiplayer_peer():
 			for active_peer_value: Variant in _arena_ready_peer_ids.keys():
 				var active_peer_id: int = int(active_peer_value)
@@ -188,8 +241,10 @@ func _find_ship(peer_id: int) -> BaseShip:
 
 
 func _send_ship_snapshots(peer_id: int) -> void:
+	if not _arena_setup_complete or not _arena_ready_peer_ids.has(peer_id):
+		return
 	for child: Node in ships_node.get_children():
-		if not child is BaseShip:
+		if not child is BaseShip or child.is_queued_for_deletion():
 			continue
 		var ship: BaseShip = child as BaseShip
 		NetworkManager.send_ship_snapshot(
@@ -204,6 +259,16 @@ func _send_ship_snapshots(peer_id: int) -> void:
 		)
 
 
+func send_full_sync_to_peer(peer_id: int) -> void:
+	if not multiplayer.is_server() or not _arena_setup_complete:
+		return
+	if not _arena_ready_peer_ids.has(peer_id):
+		print("[SteamNet] Full sync skipped for unready peer=%d." % peer_id)
+		return
+	print("[SteamNet] Sending full sync to peer=%d." % peer_id)
+	_send_ship_snapshots(peer_id)
+
+
 func apply_ship_snapshot(
 	peer_id: int,
 	ship_index: int,
@@ -215,19 +280,49 @@ func apply_ship_snapshot(
 ) -> void:
 	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 		return
+	if not _arena_setup_complete:
+		print("[SteamNet] Queued early snapshot ship=Ship_%d until arena setup completes." % peer_id)
+		_pending_ship_snapshots.append(
+			_apply_ship_snapshot_now.bind(
+				peer_id,
+				ship_index,
+				ship_transform,
+				ship_velocity,
+				hull,
+				shield,
+				dead
+			)
+		)
+		return
+	_apply_ship_snapshot_now(
+		peer_id,
+		ship_index,
+		ship_transform,
+		ship_velocity,
+		hull,
+		shield,
+		dead
+	)
+
+
+func _apply_ship_snapshot_now(
+	peer_id: int,
+	ship_index: int,
+	ship_transform: Transform3D,
+	ship_velocity: Vector3,
+	hull: float,
+	shield: float,
+	dead: bool
+) -> void:
 	var ship: BaseShip = _find_ship(peer_id)
 	if ship == null:
 		ship = _instantiate_ship(peer_id, ship_index)
 		ships_node.add_child(ship)
 	else:
 		ship.set_selected_ship_index(ship_index)
-	ship.global_transform = ship_transform
-	ship.velocity = ship_velocity
-	ship.current_hull = clampf(hull, 0.0, ship.max_hull)
-	ship.current_shield = clampf(shield, 0.0, ship.max_shield)
-	ship.is_dead = dead
-	ship._set_ship_visibility(not dead)
-	ship.health_changed.emit(ship.current_hull, ship.max_hull, ship.current_shield, ship.max_shield)
+	ship.apply_replicated_state(ship_transform, ship_velocity, hull, shield, dead)
+	print("[SteamNet] Applied snapshot ship=Ship_%d dead=%s." % [peer_id, str(dead)])
+	_full_sync_request_pending = false
 	if peer_id == multiplayer.get_unique_id():
 		_local_ship_received = true
 		call_deferred("_try_bind_local_ship", peer_id)
@@ -248,6 +343,9 @@ func apply_ship_state(
 	var ship: BaseShip = _find_ship(peer_id)
 	if ship:
 		ship.apply_replicated_state(ship_transform, ship_velocity, hull, shield, dead)
+	else:
+		print("[SteamNet] State references missing Ship_%d; requesting full sync." % peer_id)
+		_request_full_sync()
 
 
 func remove_ship_replica(peer_id: int) -> void:
@@ -256,7 +354,10 @@ func remove_ship_replica(peer_id: int) -> void:
 	_spawn_slots.erase(peer_id)
 	var ship: BaseShip = _find_ship(peer_id)
 	if ship:
+		print("[SteamNet] Removing ship replica Ship_%d." % peer_id)
 		ship.queue_free()
+	else:
+		print("[SteamNet] Replica removal received for missing Ship_%d." % peer_id)
 
 
 func _bind_local_ship_when_ready() -> void:

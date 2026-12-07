@@ -400,6 +400,11 @@ func set_as_local_player(is_local: bool) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		_update_engine_vfx(delta)
+		_update_damage_vfx()
+		return
+
 	if is_dead:
 		_replicate_authoritative_state()
 		_update_engine_vfx(delta)
@@ -678,18 +683,26 @@ func apply_replicated_state(
 	p_is_dead: bool
 ) -> void:
 	if not is_multiplayer_authority():
-		global_transform = p_transform
+		var safe_transform: Transform3D = p_transform.orthonormalized()
+		if absf(p_transform.basis.determinant()) < 0.000001:
+			safe_transform.basis = global_transform.basis.orthonormalized()
+		global_transform = safe_transform
 		velocity = p_velocity
+		var was_dead: bool = is_dead
 		is_dead = p_is_dead
-		var should_be_visible: bool = not p_is_dead
-		_apply_visual_visibility(should_be_visible)
+		if was_dead != p_is_dead:
+			_set_ship_visibility(not p_is_dead)
+		else:
+			_apply_visual_visibility(not p_is_dead)
 		var took_hull_dmg: bool = p_hull < _prev_replicated_hull - 0.01
 		var took_shield_dmg: bool = p_shield < _prev_replicated_shield - 0.01
 		_prev_replicated_hull = p_hull
 		_prev_replicated_shield = p_shield
-		if not is_equal_approx(current_hull, p_hull) or not is_equal_approx(current_shield, p_shield):
-			current_hull = p_hull
-			current_shield = p_shield
+		var clamped_hull: float = clampf(p_hull, 0.0, max_hull)
+		var clamped_shield: float = clampf(p_shield, 0.0, max_shield)
+		if not is_equal_approx(current_hull, clamped_hull) or not is_equal_approx(current_shield, clamped_shield):
+			current_hull = clamped_hull
+			current_shield = clamped_shield
 			health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 		if (took_hull_dmg or took_shield_dmg) and (Time.get_ticks_msec() - _last_hit_effect_time_ms) > 60:
 			damage_taken.emit(took_shield_dmg, took_hull_dmg)
@@ -1330,6 +1343,8 @@ func _ensure_mesh_readability(mesh_instance: MeshInstance3D) -> void:
 
 
 func _respawn_authoritative(attacker_peer_id: int) -> void:
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
 	if attacker_peer_id > 0 and NetworkManager.has_method("record_kill"):
 		NetworkManager.record_kill(attacker_peer_id, owner_peer_id)
 	elif attacker_peer_id == 0 and NetworkManager.has_method("record_death"):
