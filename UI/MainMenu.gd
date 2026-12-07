@@ -24,6 +24,7 @@ var _connected_joypads: Array[int] = []
 	%SpeedValue as Label,
 	%DurabilityValue as Label
 ]
+@onready var ship_stats_rows: VBoxContainer = $ShipPreviewPanel/Margin/VBox/StatsRows
 @onready var ship_preview_models: Array[Node3D] = [
 	$ShipPreviewPanel/Margin/VBox/ShipPreviewViewportContainer/SubViewport/ShipPreviewPivot/ShipModel0,
 	$ShipPreviewPanel/Margin/VBox/ShipPreviewViewportContainer/SubViewport/ShipPreviewPivot/ShipModel1,
@@ -43,6 +44,7 @@ var _connected_joypads: Array[int] = []
 
 var _ship_stats_tween: Tween = null
 var _displayed_stat_values: Array[float] = [0.0, 0.0, 0.0]
+var _missile_payload_label: Label
 var _mode_overlay: Control
 var _mode_return_focus: Control
 var _pending_host_action: Callable = Callable()
@@ -80,6 +82,14 @@ func _ready() -> void:
 	for ship_index: int in range(SettingsManager.SHIP_ARCHETYPE_COUNT):
 		var archetype: ShipArchetype = SettingsManager.get_ship_archetype(ship_index)
 		ship_selector.add_item("Ship %d - %s" % [ship_index + 1, archetype.display_name])
+	_missile_payload_label = Label.new()
+	_missile_payload_label.name = "MissilePayloadLabel"
+	_missile_payload_label.add_theme_color_override(
+		"font_color",
+		Color(1.0, 0.65, 0.22)
+	)
+	_missile_payload_label.add_theme_font_size_override("font_size", 13)
+	ship_stats_rows.add_child(_missile_payload_label)
 	ship_selector.select(selected_ship_index)
 	_update_ship_preview(selected_ship_index)
 	_grab_main_menu_focus()
@@ -532,6 +542,7 @@ func _update_ship_preview(index: int) -> void:
 		archetype.display_name
 	]
 	ship_preview_description.text = archetype.role_description
+	_missile_payload_label.text = "MISSILES: %d" % archetype.max_missiles
 
 	if _ship_stats_tween and _ship_stats_tween.is_valid():
 		_ship_stats_tween.kill()

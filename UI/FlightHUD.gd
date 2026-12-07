@@ -4,6 +4,11 @@ extends CanvasLayer
 ## Minimalist sci-fi flight HUD displaying crosshair, hitmarker, shield/hull bars,
 ## speed, boost status, and top-right K/D scoreboard.
 
+const LOCK_SQUARE_SIZE: float = 240.0
+const LOCK_CORNER_ARM_LENGTH: float = 24.0
+const LOCK_CORNER_THICKNESS: float = 3.0
+const LOCK_TARGET_COLOR: Color = Color(1.0, 0.15, 0.15)
+
 @export var target_ship: BaseShip = null
 
 var _damage_vignette_tween: Tween = null
@@ -20,11 +25,16 @@ var _race_target_progress: String = ""
 var _has_race_target: bool = false
 var _waypoint_callout_remaining: float = 0.0
 var _weapon_mode_label: Label
+var _missile_ammo_label: Label
 var _flare_status_label: Label
+var _slowdown_status_label: Label
 var _lock_root: Control
 var _lock_corner_segments: Array[ColorRect] = []
 var _lock_progress_bar: ColorRect
 var _lock_status_label: Label
+var _lock_target_diamond: Line2D
+var _lock_target_distance_label: Label
+var _lock_target_state_label: Label
 var _missile_lock_warning: Label
 var _incoming_missile_warning: Label
 var _respawn_countdown_label: Label
@@ -254,11 +264,25 @@ func _create_combat_hud() -> void:
 	_weapon_mode_label.add_theme_font_size_override("font_size", 13)
 	status_stack.add_child(_weapon_mode_label)
 
+	_missile_ammo_label = Label.new()
+	_missile_ammo_label.name = "MissileAmmoLabel"
+	_missile_ammo_label.add_theme_color_override("font_color", Color(1.0, 0.65, 0.22))
+	_missile_ammo_label.add_theme_font_size_override("font_size", 13)
+	status_stack.add_child(_missile_ammo_label)
+
 	_flare_status_label = Label.new()
 	_flare_status_label.name = "FlareStatusLabel"
 	_flare_status_label.add_theme_color_override("font_color", Color(0.35, 1.0, 0.48))
 	_flare_status_label.add_theme_font_size_override("font_size", 13)
 	status_stack.add_child(_flare_status_label)
+
+	_slowdown_status_label = Label.new()
+	_slowdown_status_label.name = "EngineSlowdownStatusLabel"
+	_slowdown_status_label.text = "ENGINE SLOWED"
+	_slowdown_status_label.add_theme_color_override("font_color", Color(1.0, 0.3, 0.16))
+	_slowdown_status_label.add_theme_font_size_override("font_size", 13)
+	_slowdown_status_label.visible = false
+	status_stack.add_child(_slowdown_status_label)
 
 	_lock_root = Control.new()
 	_lock_root.name = "MissileLockReticle"
@@ -266,46 +290,97 @@ func _create_combat_hud() -> void:
 	_lock_root.anchor_top = 0.5
 	_lock_root.anchor_right = 0.5
 	_lock_root.anchor_bottom = 0.5
-	_lock_root.offset_left = -45.0
-	_lock_root.offset_top = -45.0
-	_lock_root.offset_right = 45.0
-	_lock_root.offset_bottom = 45.0
+	_lock_root.offset_left = -LOCK_SQUARE_SIZE * 0.5
+	_lock_root.offset_top = -LOCK_SQUARE_SIZE * 0.5
+	_lock_root.offset_right = LOCK_SQUARE_SIZE * 0.5
+	_lock_root.offset_bottom = LOCK_SQUARE_SIZE * 0.5
 	_lock_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lock_root.visible = false
 	add_child(_lock_root)
 
 	var segment_positions: Array[Vector2] = [
-		Vector2(0.0, 0.0), Vector2(0.0, 0.0),
-		Vector2(72.0, 0.0), Vector2(88.0, 0.0),
-		Vector2(0.0, 72.0), Vector2(0.0, 88.0),
-		Vector2(72.0, 88.0), Vector2(88.0, 72.0)
+		Vector2.ZERO,
+		Vector2.ZERO,
+		Vector2(LOCK_SQUARE_SIZE - LOCK_CORNER_ARM_LENGTH, 0.0),
+		Vector2(LOCK_SQUARE_SIZE - LOCK_CORNER_THICKNESS, 0.0),
+		Vector2(0.0, LOCK_SQUARE_SIZE - LOCK_CORNER_THICKNESS),
+		Vector2(0.0, LOCK_SQUARE_SIZE - LOCK_CORNER_ARM_LENGTH),
+		Vector2(
+			LOCK_SQUARE_SIZE - LOCK_CORNER_ARM_LENGTH,
+			LOCK_SQUARE_SIZE - LOCK_CORNER_THICKNESS
+		),
+		Vector2(
+			LOCK_SQUARE_SIZE - LOCK_CORNER_THICKNESS,
+			LOCK_SQUARE_SIZE - LOCK_CORNER_ARM_LENGTH
+		)
+	]
+	var segment_sizes: Array[Vector2] = [
+		Vector2(LOCK_CORNER_ARM_LENGTH, LOCK_CORNER_THICKNESS),
+		Vector2(LOCK_CORNER_THICKNESS, LOCK_CORNER_ARM_LENGTH),
+		Vector2(LOCK_CORNER_ARM_LENGTH, LOCK_CORNER_THICKNESS),
+		Vector2(LOCK_CORNER_THICKNESS, LOCK_CORNER_ARM_LENGTH),
+		Vector2(LOCK_CORNER_ARM_LENGTH, LOCK_CORNER_THICKNESS),
+		Vector2(LOCK_CORNER_THICKNESS, LOCK_CORNER_ARM_LENGTH),
+		Vector2(LOCK_CORNER_ARM_LENGTH, LOCK_CORNER_THICKNESS),
+		Vector2(LOCK_CORNER_THICKNESS, LOCK_CORNER_ARM_LENGTH)
 	]
 	for segment_index: int in range(segment_positions.size()):
 		var corner_segment: ColorRect = ColorRect.new()
 		corner_segment.name = "LockCorner%02d" % segment_index
 		corner_segment.color = Color(0.2, 0.9, 1.0, 0.95)
 		corner_segment.position = segment_positions[segment_index]
-		if segment_index % 2 == 0:
-			corner_segment.size = Vector2(18.0, 2.5)
-		else:
-			corner_segment.size = Vector2(2.5, 18.0)
+		corner_segment.size = segment_sizes[segment_index]
 		_lock_root.add_child(corner_segment)
 		_lock_corner_segments.append(corner_segment)
 
 	_lock_progress_bar = ColorRect.new()
 	_lock_progress_bar.name = "LockProgress"
-	_lock_progress_bar.position = Vector2(0.0, 69.0)
-	_lock_progress_bar.size = Vector2(0.0, 3.0)
+	_lock_progress_bar.position = Vector2(
+		0.0,
+		LOCK_SQUARE_SIZE - LOCK_CORNER_THICKNESS
+	)
+	_lock_progress_bar.size = Vector2(0.0, LOCK_CORNER_THICKNESS)
 	_lock_progress_bar.color = Color(0.2, 0.9, 1.0)
 	_lock_root.add_child(_lock_progress_bar)
 
 	_lock_status_label = Label.new()
 	_lock_status_label.name = "LockStatus"
-	_lock_status_label.position = Vector2(-35.0, 94.0)
+	_lock_status_label.position = Vector2(40.0, LOCK_SQUARE_SIZE + 12.0)
 	_lock_status_label.size = Vector2(160.0, 24.0)
 	_lock_status_label.add_theme_font_size_override("font_size", 14)
 	_lock_status_label.add_theme_color_override("font_color", Color(0.2, 0.9, 1.0))
 	_lock_root.add_child(_lock_status_label)
+
+	_lock_target_diamond = Line2D.new()
+	_lock_target_diamond.name = "LockedTargetDiamond"
+	_lock_target_diamond.points = PackedVector2Array([
+		Vector2(0.0, -18.0),
+		Vector2(18.0, 0.0),
+		Vector2(0.0, 18.0),
+		Vector2(-18.0, 0.0),
+		Vector2(0.0, -18.0)
+	])
+	_lock_target_diamond.width = 3.0
+	_lock_target_diamond.default_color = LOCK_TARGET_COLOR
+	_lock_target_diamond.antialiased = true
+	_lock_target_diamond.visible = false
+	_waypoint_root.add_child(_lock_target_diamond)
+
+	_lock_target_distance_label = Label.new()
+	_lock_target_distance_label.name = "LockedTargetDistance"
+	_lock_target_distance_label.add_theme_color_override("font_color", LOCK_TARGET_COLOR)
+	_lock_target_distance_label.add_theme_font_size_override("font_size", 15)
+	_lock_target_distance_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lock_target_distance_label.visible = false
+	_waypoint_root.add_child(_lock_target_distance_label)
+
+	_lock_target_state_label = Label.new()
+	_lock_target_state_label.name = "LockedTargetState"
+	_lock_target_state_label.add_theme_color_override("font_color", LOCK_TARGET_COLOR)
+	_lock_target_state_label.add_theme_font_size_override("font_size", 14)
+	_lock_target_state_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lock_target_state_label.visible = false
+	_waypoint_root.add_child(_lock_target_state_label)
 
 	_missile_lock_warning = _create_alert_label(
 		"MissileLockWarning",
@@ -387,6 +462,7 @@ func _on_respawn_countdown_changed(seconds_remaining: float) -> void:
 
 func _update_combat_hud() -> void:
 	if not is_instance_valid(target_ship):
+		_hide_lock_target_marker()
 		return
 	var missile_mode: bool = target_ship.is_missile_mode
 	crosshair.visible = not missile_mode
@@ -402,6 +478,17 @@ func _update_combat_hud() -> void:
 			target_ship.flares_ready,
 			target_ship.flare_cooldown_remaining
 		)
+	if is_instance_valid(_missile_ammo_label):
+		_missile_ammo_label.text = "MISSILES: %d / %d" % [
+			target_ship.current_missiles,
+			target_ship.max_missiles
+		]
+	if is_instance_valid(_slowdown_status_label):
+		_slowdown_status_label.visible = target_ship.slowdown_timer > 0.0
+		if target_ship.slowdown_timer > 0.0:
+			_slowdown_status_label.text = (
+				"ENGINES SLOWED %.1fs" % target_ship.slowdown_timer
+			)
 
 	if missile_mode:
 		var lock_progress: float = clampf(
@@ -409,14 +496,14 @@ func _update_combat_hud() -> void:
 			0.0,
 			1.0
 		)
-		_lock_root.scale = Vector2.ONE * (1.0 - lock_progress * 0.28)
-		_lock_progress_bar.size.x = 88.0 * lock_progress
+		_lock_root.scale = Vector2.ONE
+		_lock_progress_bar.size.x = LOCK_SQUARE_SIZE * lock_progress
 		var lock_is_valid: bool = is_instance_valid(target_ship.missile_lock_target)
 		if lock_is_valid and lock_progress >= 1.0:
 			_lock_status_label.text = "LOCKED"
 			_set_lock_color(Color(1.0, 0.2, 0.16))
 		elif lock_is_valid:
-			_lock_status_label.text = "LOCKING... %d%%" % roundi(lock_progress * 100.0)
+			_lock_status_label.text = "LOCKING %d%%" % roundi(lock_progress * 100.0)
 			_set_lock_color(Color(0.2, 0.9, 1.0))
 		else:
 			_lock_status_label.text = "SEARCHING..."
@@ -432,6 +519,71 @@ func _update_combat_hud() -> void:
 	_incoming_missile_warning.modulate.a = 0.45 + 0.55 * absf(
 		sin(Time.get_ticks_msec() * 0.025)
 	)
+	_update_lock_target_marker()
+
+
+func _update_lock_target_marker() -> void:
+	if (
+		not is_instance_valid(target_ship)
+		or not target_ship.is_missile_mode
+		or target_ship.missile_lock_progress <= 0.0
+		or not is_instance_valid(target_ship.missile_lock_target)
+	):
+		_hide_lock_target_marker()
+		return
+
+	var active_camera: Camera3D = target_ship.camera_3d
+	var locked_target: Node3D = target_ship.missile_lock_target
+	if active_camera == null or active_camera.is_position_behind(locked_target.global_position):
+		_hide_lock_target_marker()
+		return
+	var screen_point: Vector2 = active_camera.unproject_position(
+		locked_target.global_position
+	)
+	if not get_viewport().get_visible_rect().has_point(screen_point):
+		_hide_lock_target_marker()
+		return
+
+	var lock_fraction: float = clampf(
+		target_ship.missile_lock_progress / BaseShip.MISSILE_LOCK_TIME,
+		0.0,
+		1.0
+	)
+	var is_fully_locked: bool = lock_fraction >= 1.0
+	var pulse: float = (
+		0.65 + 0.35 * absf(sin(Time.get_ticks_msec() * 0.012))
+		if is_fully_locked
+		else 1.0
+	)
+	var marker_scale: float = (
+		1.0 + 0.12 * absf(sin(Time.get_ticks_msec() * 0.012))
+		if is_fully_locked
+		else 1.0
+	)
+	_lock_target_diamond.position = screen_point
+	_lock_target_diamond.scale = Vector2.ONE * marker_scale
+	_lock_target_diamond.modulate.a = pulse
+	_lock_target_distance_label.position = screen_point + Vector2(24.0, -28.0)
+	_lock_target_distance_label.text = "%0.0f m" % (
+		active_camera.global_position.distance_to(locked_target.global_position)
+	)
+	_lock_target_distance_label.modulate.a = pulse
+	_lock_target_state_label.position = screen_point + Vector2(24.0, -8.0)
+	_lock_target_state_label.text = (
+		"LOCKED"
+		if is_fully_locked
+		else "LOCKING %d%%" % roundi(lock_fraction * 100.0)
+	)
+	_lock_target_state_label.modulate.a = pulse
+	_lock_target_diamond.visible = true
+	_lock_target_distance_label.visible = true
+	_lock_target_state_label.visible = true
+
+
+func _hide_lock_target_marker() -> void:
+	_lock_target_diamond.visible = false
+	_lock_target_distance_label.visible = false
+	_lock_target_state_label.visible = false
 
 
 func _set_lock_color(lock_color: Color) -> void:

@@ -60,7 +60,7 @@ func _create_visuals() -> void:
 	_trail = CPUParticles3D.new()
 	_trail.name = "MissileTrail"
 	_trail.amount = 18
-	_trail.lifetime = 0.45
+	_trail.lifetime = 2.45
 	_trail.local_coords = false
 	_trail.direction = Vector3.BACK
 	_trail.spread = 18.0
@@ -204,3 +204,8 @@ func _apply_blast_damage() -> void:
 			continue
 		var falloff: float = 1.0 - (target_distance / BLAST_RADIUS) * 0.55
 		candidate.call("apply_damage", MISSILE_DAMAGE * falloff, owner_peer_id, global_position)
+		if candidate is BaseShip:
+			(candidate as BaseShip).apply_missile_slowdown(
+				BaseShip.MISSILE_SLOW_DURATION,
+				BaseShip.MISSILE_SLOW_FACTOR
+			)

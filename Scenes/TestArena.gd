@@ -372,6 +372,7 @@ func _initialize_race_gameplay() -> void:
 			gate.gate_type == FPVGate.GateType.SHIELD
 			or gate.gate_type == FPVGate.GateType.HEALTH
 			or gate.gate_type == FPVGate.GateType.FLARES
+			or gate.gate_type == FPVGate.GateType.MISSILE
 		):
 			gate.initialize_powerup_cooldown()
 		if gate.gate_type == FPVGate.GateType.PATH:
@@ -415,6 +416,7 @@ func _send_powerup_gate_states(peer_id: int) -> void:
 			gate.gate_type != FPVGate.GateType.SHIELD
 			and gate.gate_type != FPVGate.GateType.HEALTH
 			and gate.gate_type != FPVGate.GateType.FLARES
+			and gate.gate_type != FPVGate.GateType.MISSILE
 		):
 			continue
 		gate._receive_powerup_gate_state.rpc_id(
@@ -651,6 +653,7 @@ func _create_test_gate_showcase() -> void:
 		FPVGate.GateType.SHIELD,
 		FPVGate.GateType.HEALTH,
 		FPVGate.GateType.FLARES,
+		FPVGate.GateType.MISSILE,
 		FPVGate.GateType.PATH
 	]
 	var gate_sizes: Array[FPVGate.GateSize] = [
@@ -658,6 +661,9 @@ func _create_test_gate_showcase() -> void:
 		FPVGate.GateSize.LARGE,
 		FPVGate.GateSize.CHECKPOINT
 	]
+	var showcase_center_index: float = (
+		float(gate_types.size() * gate_sizes.size() - 1) * 0.5
+	)
 	var gate_index: int = 0
 	for gate_type: FPVGate.GateType in gate_types:
 		for gate_size: FPVGate.GateSize in gate_sizes:
@@ -674,7 +680,11 @@ func _create_test_gate_showcase() -> void:
 			gate.name = "ShowcaseGate%02d" % (gate_index + 1)
 			gate.gate_type = gate_type
 			gate.gate_size = gate_size
-			gate.position = Vector3((float(gate_index) - 5.5) * 50.0, 0.0, -520.0)
+			gate.position = Vector3(
+				(float(gate_index) - showcase_center_index) * 50.0,
+				0.0,
+				-520.0
+			)
 			gate.rotation = Vector3.ZERO
 			_test_environment_root.add_child(gate)
 			gate.set_gate_active(true)

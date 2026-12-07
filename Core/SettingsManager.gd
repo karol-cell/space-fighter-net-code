@@ -125,7 +125,8 @@ func get_ship_archetype(index: int) -> ShipArchetype:
 				1.30,
 				1.05,
 				75.0,
-				75.0
+				75.0,
+				1
 			)
 		1:
 			return ShipArchetype.new(
@@ -137,7 +138,8 @@ func get_ship_archetype(index: int) -> ShipArchetype:
 				1.05,
 				1.30,
 				75.0,
-				75.0
+				75.0,
+				1
 			)
 		_:
 			return ShipArchetype.new(
@@ -149,7 +151,8 @@ func get_ship_archetype(index: int) -> ShipArchetype:
 				0.90,
 				0.90,
 				140.0,
-				140.0
+				140.0,
+				2
 			)
 
 

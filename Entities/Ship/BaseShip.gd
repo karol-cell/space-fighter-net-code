@@ -9,10 +9,13 @@ signal flares_changed(flares_available: bool, cooldown_remaining: float)
 signal respawn_countdown_changed(seconds_remaining: float)
 
 const FLARE_RECHARGE_SEC: float = 20.0
+const FLARE_BURN_DURATION: float = 5.0
 const MISSILE_LOCK_TIME: float = 3.0
-const MISSILE_LOCK_RANGE: float = 900.0
-const MISSILE_LOCK_SQUARE_RATIO: float = 0.055
+const MISSILE_LOCK_RANGE: float = 1300.0
+const MISSILE_LOCK_SCREEN_RADIUS: float = 120.0
 const MISSILE_FIRE_COOLDOWN_SEC: float = 1.5
+const MISSILE_SLOW_DURATION: float = 5.0
+const MISSILE_SLOW_FACTOR: float = 0.50
 const RESPAWN_DELAY_SEC: float = 3.0
 
 @export_group("Linear Flight")
@@ -38,7 +41,7 @@ const RESPAWN_DELAY_SEC: float = 3.0
 @export_group("Weapon System")
 @export var fire_cooldown: float = 0.16
 @export var laser_range: float = 450.0
-@export var laser_damage: float = 18.0
+@export var laser_damage: float = 40.0
 
 @export_group("Camera")
 @export var use_chase_camera: bool = false
@@ -51,6 +54,10 @@ var fire_primary_input: bool = false
 var is_missile_mode: bool = false
 var missile_lock_target: Node3D
 var missile_lock_progress: float = 0.0
+var max_missiles: int = 1
+var current_missiles: int = 1
+var slowdown_timer: float = 0.0
+var slowdown_multiplier: float = 1.0
 var flares_ready: bool = true
 var flare_cooldown_remaining: float = 0.0
 var flares_active: bool = false
@@ -149,6 +156,8 @@ func _apply_ship_variant(index: int) -> void:
 	roll_speed = _base_roll_speed * archetype.turn_multiplier
 	max_hull = archetype.max_hull
 	max_shield = archetype.max_shield
+	max_missiles = archetype.max_missiles
+	current_missiles = max_missiles
 	current_hull = max_hull
 	current_shield = max_shield
 	_prev_replicated_hull = current_hull
@@ -574,6 +583,10 @@ func _sync_input(
 	is_missile_mode = p_missile_mode
 
 func _update_timers(delta: float) -> void:
+	if slowdown_timer > 0.0:
+		slowdown_timer = maxf(0.0, slowdown_timer - delta)
+		if slowdown_timer <= 0.0:
+			slowdown_multiplier = 1.0
 	if _fire_timer > 0.0:
 		_fire_timer = maxf(0.0, _fire_timer - delta)
 	if _missile_fire_timer > 0.0:
@@ -619,6 +632,10 @@ func _find_center_lock_target() -> Node3D:
 	var camera_transform: Transform3D = lock_camera.global_transform
 	var best_target: Node3D
 	var best_center_error: float = INF
+	var camera_viewport: Viewport = lock_camera.get_viewport()
+	if camera_viewport == null:
+		return null
+	var screen_center: Vector2 = camera_viewport.get_visible_rect().size * 0.5
 	var candidates: Array[Node] = get_tree().get_nodes_in_group("missile_target")
 	for candidate_value: Node in candidates:
 		var candidate: Node3D = candidate_value as Node3D
@@ -634,24 +651,41 @@ func _find_center_lock_target() -> Node3D:
 		var target_distance: float = target_offset.length()
 		if target_distance <= 0.0 or target_distance > MISSILE_LOCK_RANGE:
 			continue
-		var local_direction: Vector3 = (
-			camera_transform.basis.inverse() * target_offset.normalized()
-		)
-		if local_direction.z >= 0.0:
+		if not _is_inside_missile_lock_box(candidate, lock_camera):
 			continue
-		if (
-			absf(local_direction.x) > MISSILE_LOCK_SQUARE_RATIO * -local_direction.z
-			or absf(local_direction.y) > MISSILE_LOCK_SQUARE_RATIO * -local_direction.z
-		):
-			continue
-		var center_error: float = (
-			local_direction.x * local_direction.x
-			+ local_direction.y * local_direction.y
+		var target_screen_point: Vector2 = lock_camera.unproject_position(
+			candidate.global_position
 		)
+		var center_error: float = target_screen_point.distance_squared_to(screen_center)
 		if center_error < best_center_error:
 			best_center_error = center_error
 			best_target = candidate
 	return best_target
+
+
+func _is_inside_missile_lock_box(
+	target_node: Node3D,
+	lock_camera: Camera3D
+) -> bool:
+	if lock_camera == null:
+		return false
+	var camera_local_target: Vector3 = (
+		lock_camera.global_transform.basis.inverse()
+		* (target_node.global_position - lock_camera.global_position)
+	)
+	if camera_local_target.z >= 0.0:
+		return false
+	var lock_viewport: Viewport = lock_camera.get_viewport()
+	if lock_viewport == null:
+		return false
+	var screen_center: Vector2 = lock_viewport.get_visible_rect().size * 0.5
+	var target_screen_point: Vector2 = lock_camera.unproject_position(
+		target_node.global_position
+	)
+	return (
+		absf(target_screen_point.x - screen_center.x) <= MISSILE_LOCK_SCREEN_RADIUS
+		and absf(target_screen_point.y - screen_center.y) <= MISSILE_LOCK_SCREEN_RADIUS
+	)
 
 
 func _apply_rotation(delta: float) -> void:
@@ -686,9 +720,17 @@ func _apply_thrust_and_inertia(delta: float) -> void:
 	var throttle: float = clampf(throttle_input, -1.0, 1.0)
 	var effective_throttle: float = 1.0 if (is_boosting and is_zero_approx(throttle)) else throttle
 	var strafe: Vector2 = strafe_input.limit_length(1.0)
+	var propulsion_factor: float = (
+		slowdown_multiplier if slowdown_timer > 0.0 else 1.0
+	)
 
 	var current_max_forward: float = max_forward_speed * (boost_multiplier if is_boosting else 1.0)
 	var current_forward_accel: float = forward_acceleration * (boost_multiplier if is_boosting else 1.0)
+	current_max_forward *= propulsion_factor
+	current_forward_accel *= propulsion_factor
+	var current_reverse_limit: float = max_forward_speed * propulsion_factor
+	var current_strafe_speed: float = strafe_speed * propulsion_factor
+	var current_strafe_acceleration: float = strafe_acceleration * propulsion_factor
 
 	var forward_speed: float = velocity.dot(forward_dir)
 	var right_speed: float = velocity.dot(right_dir)
@@ -698,25 +740,37 @@ func _apply_thrust_and_inertia(delta: float) -> void:
 
 	if not is_zero_approx(effective_throttle):
 		forward_speed += effective_throttle * current_forward_accel * delta
-		forward_speed = clampf(forward_speed, -max_forward_speed, current_max_forward)
+		forward_speed = clampf(forward_speed, -current_reverse_limit, current_max_forward)
 	else:
 		forward_speed *= drag_factor
 
 	if not is_zero_approx(strafe.x):
-		var next_right: float = right_speed + strafe.x * strafe_acceleration * delta
-		if absf(right_speed) <= strafe_speed or signf(strafe.x) != signf(right_speed):
-			right_speed = clampf(next_right, -strafe_speed, strafe_speed)
+		var next_right: float = (
+			right_speed + strafe.x * current_strafe_acceleration * delta
+		)
+		if (
+			absf(right_speed) <= current_strafe_speed
+			or signf(strafe.x) != signf(right_speed)
+		):
+			right_speed = clampf(next_right, -current_strafe_speed, current_strafe_speed)
 	else:
 		right_speed *= drag_factor
 
 	if not is_zero_approx(strafe.y):
-		var next_up: float = up_speed + strafe.y * strafe_acceleration * delta
-		if absf(up_speed) <= strafe_speed or signf(strafe.y) != signf(up_speed):
-			up_speed = clampf(next_up, -strafe_speed, strafe_speed)
+		var next_up: float = (
+			up_speed + strafe.y * current_strafe_acceleration * delta
+		)
+		if (
+			absf(up_speed) <= current_strafe_speed
+			or signf(strafe.y) != signf(up_speed)
+		):
+			up_speed = clampf(next_up, -current_strafe_speed, current_strafe_speed)
 	else:
 		up_speed *= drag_factor
 
 	velocity = forward_dir * forward_speed + right_dir * right_speed + up_dir * up_speed
+	if slowdown_timer > 0.0:
+		velocity = velocity.limit_length(current_max_forward)
 
 
 func _handle_weapons(_delta: float) -> void:
@@ -725,6 +779,7 @@ func _handle_weapons(_delta: float) -> void:
 	if is_missile_mode:
 		if (
 			_missile_fire_timer > 0.0
+			or current_missiles <= 0
 			or missile_lock_progress < MISSILE_LOCK_TIME
 			or not is_instance_valid(missile_lock_target)
 		):
@@ -810,7 +865,7 @@ func is_flare_decoy_active() -> bool:
 
 
 func _launch_homing_missile(target_node: Node3D) -> void:
-	if not _is_valid_missile_target(target_node):
+	if current_missiles <= 0 or not _is_valid_missile_target(target_node):
 		missile_lock_target = null
 		missile_lock_progress = 0.0
 		return
@@ -819,6 +874,8 @@ func _launch_homing_missile(target_node: Node3D) -> void:
 	var launch_direction: Vector3 = -camera_transform.basis.z
 	if multiplayer.has_multiplayer_peer():
 		if multiplayer.is_server():
+			current_missiles -= 1
+			_sync_missile_ammo.rpc(current_missiles)
 			_spawn_homing_missile.rpc(
 				target_node.get_path(),
 				launch_position,
@@ -827,6 +884,7 @@ func _launch_homing_missile(target_node: Node3D) -> void:
 		else:
 			_request_homing_missile_launch.rpc_id(1, target_node.get_path())
 	else:
+		current_missiles -= 1
 		_spawn_homing_missile(
 			target_node.get_path(),
 			launch_position,
@@ -852,16 +910,7 @@ func _is_valid_missile_target(target_node: Node3D) -> bool:
 		var ship_target: BaseShip = target_node as BaseShip
 		if ship_target.is_dead or ship_target.flares_active:
 			return false
-	var camera_transform: Transform3D = camera_3d.global_transform
-	var local_direction: Vector3 = (
-		camera_transform.basis.inverse()
-		* (target_node.global_position - camera_transform.origin).normalized()
-	)
-	return (
-		local_direction.z < 0.0
-		and absf(local_direction.x) <= MISSILE_LOCK_SQUARE_RATIO * -local_direction.z
-		and absf(local_direction.y) <= MISSILE_LOCK_SQUARE_RATIO * -local_direction.z
-	)
+	return _is_inside_missile_lock_box(target_node, camera_3d)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -872,8 +921,10 @@ func _request_homing_missile_launch(target_path: NodePath) -> void:
 	if sender_id != owner_peer_id:
 		return
 	var target_node: Node3D = get_node_or_null(target_path) as Node3D
-	if not _is_valid_missile_target(target_node):
+	if current_missiles <= 0 or not _is_valid_missile_target(target_node):
 		return
+	current_missiles -= 1
+	_sync_missile_ammo.rpc(current_missiles)
 	_spawn_homing_missile.rpc(
 		target_path,
 		global_position - global_transform.basis.z * 4.0,
@@ -928,7 +979,7 @@ func _deploy_flares() -> void:
 	flares_ready = false
 	flare_cooldown_remaining = FLARE_RECHARGE_SEC
 	flares_active = true
-	_flare_visual_timer = 1.5
+	_flare_visual_timer = FLARE_BURN_DURATION
 	flares_changed.emit(false, flare_cooldown_remaining)
 	_spawn_flare_decoys()
 	for attacker_value: Node in get_tree().get_nodes_in_group("missile_lock_source"):
@@ -943,44 +994,83 @@ func _deploy_flares() -> void:
 
 
 func _spawn_flare_decoys() -> void:
-	var flare_particles: CPUParticles3D = CPUParticles3D.new()
-	flare_particles.name = "FlareDecoys"
-	flare_particles.amount = 42
-	flare_particles.lifetime = 1.15
-	flare_particles.one_shot = true
-	flare_particles.explosiveness = 0.92
-	flare_particles.local_coords = false
-	flare_particles.emitting = true
-	flare_particles.global_position = global_position + global_transform.basis.z * 4.0
-	flare_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	flare_particles.emission_sphere_radius = 2.0
-	flare_particles.direction = global_transform.basis.z
-	flare_particles.spread = 35.0
-	flare_particles.initial_velocity_min = 8.0
-	flare_particles.initial_velocity_max = 18.0
-	flare_particles.gravity = Vector3.ZERO
-	flare_particles.scale_amount_min = 0.7
-	flare_particles.scale_amount_max = 1.2
-	flare_particles.color = Color(0.35, 1.0, 0.48, 1.0)
-	var flare_mesh: SphereMesh = SphereMesh.new()
-	flare_mesh.radius = 0.22
-	flare_mesh.height = 0.44
-	var flare_material: StandardMaterial3D = StandardMaterial3D.new()
-	flare_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	flare_material.vertex_color_use_as_albedo = true
-	flare_material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	flare_material.albedo_color = Color(0.35, 1.0, 0.48, 1.0)
-	flare_material.emission_enabled = true
-	flare_material.emission = Color(0.2, 1.0, 0.35)
-	flare_material.emission_energy_multiplier = 9.0
-	flare_mesh.material = flare_material
-	flare_particles.mesh = flare_mesh
 	var scene_root: Node = get_tree().current_scene
 	if scene_root == null:
 		push_error("BaseShip cannot deploy flares without a current scene.")
 		return
-	scene_root.add_child(flare_particles)
-	flare_particles.finished.connect(flare_particles.queue_free)
+	var backward_direction: Vector3 = global_transform.basis.z
+	var right_direction: Vector3 = global_transform.basis.x
+	var ship_up_axis: Vector3 = global_transform.basis.y
+	for side: int in [-1, 1]:
+		for flare_index: int in range(3):
+			var fan_angle: float = 0.24 + 0.3 * float(flare_index)
+			var vertical_angle: float = (float(flare_index) - 1.0) * 0.12
+			var ejection_direction: Vector3 = (
+				backward_direction
+				+ right_direction * float(side) * fan_angle
+				+ ship_up_axis * vertical_angle
+			).normalized()
+			var flare: FlareDecoy = FlareDecoy.new()
+			flare.name = "FlareDecoy%d%d" % [side, flare_index]
+			scene_root.add_child(flare)
+			flare.configure(
+				global_position + backward_direction * 4.0,
+				ejection_direction * 18.0
+			)
+
+
+func apply_missile_slowdown(
+	duration: float = MISSILE_SLOW_DURATION,
+	multiplier: float = MISSILE_SLOW_FACTOR
+) -> void:
+	if duration <= 0.0 or multiplier <= 0.0 or is_dead:
+		return
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+	_set_missile_slowdown(duration, multiplier)
+	if multiplayer.has_multiplayer_peer():
+		_sync_missile_slowdown.rpc(slowdown_timer, slowdown_multiplier)
+
+
+func _set_missile_slowdown(duration: float, multiplier: float) -> void:
+	slowdown_timer = maxf(slowdown_timer, duration)
+	slowdown_multiplier = minf(slowdown_multiplier, clampf(multiplier, 0.0, 1.0))
+	var reduced_max_speed: float = (
+		max_forward_speed
+		* (boost_multiplier if is_boosting else 1.0)
+		* slowdown_multiplier
+	)
+	velocity = velocity.limit_length(reduced_max_speed)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_missile_slowdown(duration: float, multiplier: float) -> void:
+	if multiplayer.has_multiplayer_peer():
+		var sender_id: int = multiplayer.get_remote_sender_id()
+		if sender_id != 0 and sender_id != 1:
+			return
+	if duration <= 0.0 or multiplier <= 0.0:
+		return
+	_set_missile_slowdown(duration, multiplier)
+
+
+func recharge_missiles(amount: int = 1) -> void:
+	if amount <= 0 or is_dead:
+		return
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+	current_missiles = mini(max_missiles, current_missiles + amount)
+	if multiplayer.has_multiplayer_peer():
+		_sync_missile_ammo.rpc(current_missiles)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_missile_ammo(ammo_count: int) -> void:
+	if multiplayer.has_multiplayer_peer():
+		var sender_id: int = multiplayer.get_remote_sender_id()
+		if sender_id != 0 and sender_id != 1:
+			return
+	current_missiles = clampi(ammo_count, 0, max_missiles)
 
 
 func recharge_flares() -> void:
@@ -1670,6 +1760,9 @@ func _sync_respawn_state(
 	flares_ready = true
 	flare_cooldown_remaining = 0.0
 	flares_active = false
+	current_missiles = max_missiles
+	slowdown_timer = 0.0
+	slowdown_multiplier = 1.0
 	_flare_visual_timer = 0.0
 	_fire_timer = 0.0
 	_missile_fire_timer = 0.0
@@ -1736,11 +1829,15 @@ func _respawn_authoritative(attacker_peer_id: int) -> void:
 	flares_ready = true
 	flare_cooldown_remaining = 0.0
 	flares_active = false
+	current_missiles = max_missiles
+	slowdown_timer = 0.0
+	slowdown_multiplier = 1.0
 	_flare_visual_timer = 0.0
 	missile_lock_target = null
 	missile_lock_progress = 0.0
 	_shield_regen_timer = 0.0
 	_fire_timer = 0.0
+	_missile_fire_timer = 0.0
 	_collision_damage_cooldown = 0.0
 	_angular_velocity = Vector3.ZERO
 	throttle_input = 0.0

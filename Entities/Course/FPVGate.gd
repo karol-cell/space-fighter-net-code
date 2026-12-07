@@ -4,7 +4,7 @@ extends Area3D
 
 signal gate_passed(ship: BaseShip, gate: FPVGate)
 
-enum GateType { PATH, SHIELD, HEALTH, CUSTOM, FLARES }
+enum GateType { PATH, SHIELD, HEALTH, CUSTOM, FLARES, MISSILE }
 enum GateSize { MEDIUM, LARGE, CHECKPOINT }
 
 const GATE_SCALE_FACTORS: Array[float] = [1.25, 1.85, 2.65]
@@ -137,6 +137,8 @@ func _get_gate_function_color() -> Color:
 			return Color(1.0, 0.2, 0.25)
 		GateType.FLARES:
 			return Color(0.2, 1.0, 0.35)
+		GateType.MISSILE:
+			return Color(1.0, 0.45, 0.05)
 		GateType.PATH:
 			return Color(1.0, 0.82, 0.15)
 	return custom_color
@@ -147,6 +149,7 @@ func _is_powerup_gate() -> bool:
 		gate_type == GateType.SHIELD
 		or gate_type == GateType.HEALTH
 		or gate_type == GateType.FLARES
+		or gate_type == GateType.MISSILE
 	)
 
 
@@ -266,6 +269,8 @@ func _update_gate_color() -> void:
 			gate_color = Color(1.0, 0.15, 0.15)
 		GateType.FLARES:
 			gate_color = Color(0.2, 1.0, 0.35)
+		GateType.MISSILE:
+			gate_color = Color(1.0, 0.45, 0.05)
 
 	var neon_material: StandardMaterial3D = neon_ring.material_override as StandardMaterial3D
 	if neon_material == null:
@@ -407,6 +412,8 @@ func _show_gate_feedback(ship: BaseShip) -> void:
 			hud.show_gate_feedback("SHIELD RECHARGED +50", Color(0.25, 0.55, 1.0))
 		GateType.FLARES:
 			hud.show_gate_feedback("FLARES RECHARGED", Color(0.2, 1.0, 0.35))
+		GateType.MISSILE:
+			hud.show_gate_feedback("MISSILE REARMED +1", Color(1.0, 0.45, 0.05))
 		GateType.PATH:
 			hud.show_gate_feedback("GATE CLEARED", Color(0.25, 1.0, 0.95))
 		GateType.CUSTOM:
@@ -434,4 +441,7 @@ func _apply_gate_effect(ship: BaseShip) -> void:
 			start_powerup_cooldown()
 		GateType.FLARES:
 			ship.recharge_flares()
+			start_powerup_cooldown()
+		GateType.MISSILE:
+			ship.recharge_missiles()
 			start_powerup_cooldown()

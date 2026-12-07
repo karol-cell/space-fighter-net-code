@@ -668,7 +668,8 @@ func _generate_power_up_gates(parent: Node3D, tree: SceneTree) -> bool:
 	var powerup_types: Array[int] = [
 		FPVGate.GateType.SHIELD,
 		FPVGate.GateType.HEALTH,
-		FPVGate.GateType.FLARES
+		FPVGate.GateType.FLARES,
+		FPVGate.GateType.MISSILE
 	]
 	var first_type_index: int = _rng.randi_range(0, powerup_types.size() - 1)
 
