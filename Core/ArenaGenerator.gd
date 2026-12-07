@@ -4,25 +4,24 @@ extends RefCounted
 signal progress_updated(percent: float, status_text: String)
 
 const MOON_SCENE: PackedScene = preload("res://Assets/Models/moon.glb")
-const SMALL_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateSmall.tscn")
 const MEDIUM_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateMedium.tscn")
 const LARGE_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateLarge.tscn")
+const CHECKPOINT_GATE_SCENE: PackedScene = preload("res://Entities/Course/FPVGateCheckpoint.tscn")
 
-const HUB_RADIUS: float = 32.0
-const SPAWN_RADIUS: float = 18.0
-const SAFE_ZONE_RADIUS: float = 85.0
-const CHECKPOINT_MIN_RADIUS: float = 400.0
-const CHECKPOINT_MAX_RADIUS: float = 480.0
-const CHECKPOINT_MIN_SEPARATION: float = 110.0
-const CHECKPOINT_MIN_ANGLE_SEPARATION: float = 0.27925268
-const MOON_MIN_RADIUS: float = 100.0
-const MOON_MAX_RADIUS: float = 320.0
+const HUB_RADIUS: float = 42.0
+const SPAWN_RADIUS: float = 24.0
+const SAFE_ZONE_RADIUS: float = 125.0
+const CHECKPOINT_MIN_RADIUS: float = 620.0
+const CHECKPOINT_MAX_RADIUS: float = 740.0
+const CHECKPOINT_MIN_SEPARATION: float = 200.0
+const MOON_MIN_RADIUS: float = 140.0
+const MOON_MAX_RADIUS: float = 510.0
 const MOON_BASE_COLLISION_RADIUS: float = 38.0
-const MOON_MIN_CLEARANCE: float = 36.0
-const MOON_GATE_CLEARANCE: float = 48.0
-const POWER_GATE_MIN_RADIUS: float = 115.0
-const POWER_GATE_MAX_RADIUS: float = 295.0
-const POWER_GATE_MIN_CLEARANCE: float = 34.0
+const MOON_MIN_CLEARANCE: float = 34.0
+const MOON_GATE_CLEARANCE: float = 42.0
+const POWER_GATE_MIN_RADIUS: float = 150.0
+const POWER_GATE_MAX_RADIUS: float = 490.0
+const POWER_GATE_MIN_CLEARANCE: float = 42.0
 const MAX_ATTEMPTS: int = 150
 
 var checkpoint_gates: Array[FPVGate] = []
@@ -30,7 +29,6 @@ var spawn_transforms: Array[Transform3D] = []
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _checkpoint_positions: Array[Vector3] = []
-var _checkpoint_angles: Array[float] = []
 var _moon_positions: Array[Vector3] = []
 var _moon_radii: Array[float] = []
 var _power_gate_positions: Array[Vector3] = []
@@ -52,7 +50,6 @@ func generate_arena(match_seed: int, generated_arena: Node3D) -> bool:
 	checkpoint_gates.clear()
 	spawn_transforms.clear()
 	_checkpoint_positions.clear()
-	_checkpoint_angles.clear()
 	_moon_positions.clear()
 	_moon_radii.clear()
 	_power_gate_positions.clear()
@@ -247,61 +244,80 @@ func _create_fallback_sphere(original_bounds: AABB) -> SphereMesh:
 
 func _create_hub_marker(parent: Node3D) -> void:
 	var marker: Node3D = Node3D.new()
-	marker.name = "HexagonalHubMarker"
+	marker.name = "SpawnSphere"
 	parent.add_child(marker)
 
-	var ring_material: StandardMaterial3D = StandardMaterial3D.new()
-	ring_material.albedo_color = Color(0.16, 0.30, 0.36)
-	ring_material.metallic = 0.72
-	ring_material.roughness = 0.34
-	ring_material.emission_enabled = true
-	ring_material.emission = Color(0.08, 0.42, 0.52)
-	ring_material.emission_energy_multiplier = 0.65
+	var sphere_mesh: SphereMesh = SphereMesh.new()
+	sphere_mesh.radius = HUB_RADIUS
+	sphere_mesh.height = HUB_RADIUS * 2.0
+	sphere_mesh.radial_segments = 24
+	sphere_mesh.rings = 12
 
-	var edge_length: float = 2.0 * HUB_RADIUS * sin(PI / 6.0)
-	for side_index: int in range(6):
-		var start_angle: float = TAU * float(side_index) / 6.0
-		var end_angle: float = TAU * float(side_index + 1) / 6.0
-		var start_point: Vector3 = Vector3(
-			cos(start_angle) * HUB_RADIUS,
-			0.0,
-			sin(start_angle) * HUB_RADIUS
-		)
-		var end_point: Vector3 = Vector3(
-			cos(end_angle) * HUB_RADIUS,
-			0.0,
-			sin(end_angle) * HUB_RADIUS
-		)
+	var sphere_material: StandardMaterial3D = StandardMaterial3D.new()
+	sphere_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sphere_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sphere_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sphere_material.albedo_color = Color(0.12, 0.62, 0.78, 0.08)
+	sphere_material.emission_enabled = true
+	sphere_material.emission = Color(0.08, 0.48, 0.68)
+	sphere_material.emission_energy_multiplier = 0.35
 
-		var edge_mesh: BoxMesh = BoxMesh.new()
-		edge_mesh.size = Vector3(edge_length, 0.16, 0.48)
-		var edge_instance: MeshInstance3D = MeshInstance3D.new()
-		edge_instance.name = "HexEdge%02d" % (side_index + 1)
-		edge_instance.mesh = edge_mesh
-		edge_instance.material_override = ring_material
-		edge_instance.position = (start_point + end_point) * 0.5
-		var edge_direction: Vector3 = end_point - start_point
-		edge_instance.rotation.y = atan2(-edge_direction.z, edge_direction.x)
-		marker.add_child(edge_instance)
+	var sphere_instance: MeshInstance3D = MeshInstance3D.new()
+	sphere_instance.name = "TranslucentSphere"
+	sphere_instance.mesh = sphere_mesh
+	sphere_instance.material_override = sphere_material
+	marker.add_child(sphere_instance)
+
+	var wire_material: StandardMaterial3D = StandardMaterial3D.new()
+	wire_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wire_material.albedo_color = Color(0.20, 0.82, 1.0, 0.8)
+	wire_material.emission_enabled = true
+	wire_material.emission = Color(0.08, 0.52, 0.82)
+	wire_material.emission_energy_multiplier = 1.2
+	var faces: PackedVector3Array = sphere_mesh.get_faces()
+	var wire_mesh: ImmediateMesh = ImmediateMesh.new()
+	wire_mesh.surface_begin(Mesh.PRIMITIVE_LINES, wire_material)
+	var seen_edges: Dictionary[String, bool] = {}
+	for face_index: int in range(0, faces.size(), 3):
+		for edge_index: int in range(3):
+			var start_vertex: Vector3 = faces[face_index + edge_index]
+			var end_vertex: Vector3 = faces[face_index + ((edge_index + 1) % 3)]
+			var start_key: String = _sphere_vertex_key(start_vertex)
+			var end_key: String = _sphere_vertex_key(end_vertex)
+			var edge_key: String = start_key + "|" + end_key
+			var reverse_edge_key: String = end_key + "|" + start_key
+			if seen_edges.has(edge_key) or seen_edges.has(reverse_edge_key):
+				continue
+			seen_edges[edge_key] = true
+			wire_mesh.surface_add_vertex(start_vertex * 1.002)
+			wire_mesh.surface_add_vertex(end_vertex * 1.002)
+	wire_mesh.surface_end()
+
+	var wire_instance: MeshInstance3D = MeshInstance3D.new()
+	wire_instance.name = "GeodesicWireframe"
+	wire_instance.mesh = wire_mesh
+	marker.add_child(wire_instance)
+
+
+func _sphere_vertex_key(vertex: Vector3) -> String:
+	return "%d,%d,%d" % [
+		roundi(vertex.x * 10000.0),
+		roundi(vertex.y * 10000.0),
+		roundi(vertex.z * 10000.0)
+	]
 
 
 func _generate_checkpoint_gates(parent: Node3D, tree: SceneTree) -> bool:
-	var gate_count: int = _rng.randi_range(10, 12)
+	var gate_count: int = _rng.randi_range(14, 16)
 	for gate_index: int in range(gate_count):
 		var candidate: Vector3 = Vector3.ZERO
 		var accepted: bool = false
 		for _attempt: int in range(MAX_ATTEMPTS):
-			var angle: float = _rng.randf_range(0.0, TAU)
-			var radius: float = _rng.randf_range(
+			candidate = _random_sphere_position(
 				CHECKPOINT_MIN_RADIUS,
 				CHECKPOINT_MAX_RADIUS
 			)
-			candidate = Vector3(
-				cos(angle) * radius,
-				_rng.randf_range(-110.0, 110.0),
-				sin(angle) * radius
-			)
-			if _is_checkpoint_position_clear(candidate, angle):
+			if _is_checkpoint_position_clear(candidate):
 				accepted = true
 				break
 
@@ -309,14 +325,11 @@ func _generate_checkpoint_gates(parent: Node3D, tree: SceneTree) -> bool:
 			push_error("ArenaGenerator could not place all checkpoint gates.")
 			return false
 
-		var gate_size_index: int = gate_index % 3
-		if gate_index >= 3:
-			gate_size_index = _rng.randi_range(0, 2)
 		var gate: FPVGate = _create_gate(
 			parent,
 			"CheckpointGate%02d" % (gate_index + 1),
 			candidate,
-			gate_size_index,
+			FPVGate.GateSize.CHECKPOINT,
 			FPVGate.GateType.PATH
 		)
 		if gate == null:
@@ -324,7 +337,6 @@ func _generate_checkpoint_gates(parent: Node3D, tree: SceneTree) -> bool:
 
 		checkpoint_gates.append(gate)
 		_checkpoint_positions.append(candidate)
-		_checkpoint_angles.append(angle)
 		_all_gate_positions.append(candidate)
 		_all_gate_radii.append(gate.gate_inner_radius)
 		await tree.process_frame
@@ -332,33 +344,22 @@ func _generate_checkpoint_gates(parent: Node3D, tree: SceneTree) -> bool:
 	return true
 
 
-func _is_checkpoint_position_clear(candidate: Vector3, angle: float) -> bool:
+func _is_checkpoint_position_clear(candidate: Vector3) -> bool:
 	for index: int in range(_checkpoint_positions.size()):
 		if candidate.distance_to(_checkpoint_positions[index]) < CHECKPOINT_MIN_SEPARATION:
-			return false
-		var angle_delta: float = absf(
-			wrapf(angle - _checkpoint_angles[index], -PI, PI)
-		)
-		if angle_delta < CHECKPOINT_MIN_ANGLE_SEPARATION:
 			return false
 	return true
 
 
 func _generate_moons(parent: Node3D, tree: SceneTree) -> bool:
-	var moon_count: int = _rng.randi_range(14, 18)
+	var moon_count: int = _rng.randi_range(38, 46)
 	for moon_index: int in range(moon_count):
-		var moon_scale: float = _rng.randf_range(0.65, 2.35)
+		var moon_scale: float = _rng.randf_range(0.40, 2.30)
 		var moon_radius: float = MOON_BASE_COLLISION_RADIUS * moon_scale
 		var candidate: Vector3 = Vector3.ZERO
 		var accepted: bool = false
 		for _attempt: int in range(MAX_ATTEMPTS):
-			var angle: float = _rng.randf_range(0.0, TAU)
-			var radius: float = _rng.randf_range(MOON_MIN_RADIUS, MOON_MAX_RADIUS)
-			candidate = Vector3(
-				cos(angle) * radius,
-				_rng.randf_range(-120.0, 120.0),
-				sin(angle) * radius
-			)
+			candidate = _random_sphere_position(MOON_MIN_RADIUS, MOON_MAX_RADIUS)
 			if _is_moon_position_clear(candidate, moon_radius):
 				accepted = true
 				break
@@ -414,35 +415,39 @@ func _is_moon_position_clear(candidate: Vector3, moon_radius: float) -> bool:
 		if candidate.distance_to(_moon_positions[index]) < required_distance:
 			return false
 
-	for gate_index: int in range(_checkpoint_positions.size()):
-		var required_gate_distance: float = moon_radius + MOON_GATE_CLEARANCE
-		if candidate.distance_to(_checkpoint_positions[gate_index]) < required_gate_distance:
+	for gate_index: int in range(_all_gate_positions.size()):
+		var required_gate_distance: float = (
+			moon_radius + MOON_GATE_CLEARANCE + _all_gate_radii[gate_index]
+		)
+		if candidate.distance_to(_all_gate_positions[gate_index]) < required_gate_distance:
 			return false
 
 	return true
 
 
 func _generate_power_up_gates(parent: Node3D, tree: SceneTree) -> bool:
-	var gate_count: int = _rng.randi_range(8, 10)
+	var gate_count: int = _rng.randi_range(14, 18)
 	var first_gate_type: int = FPVGate.GateType.SHIELD
 	if _rng.randi_range(0, 1) == 1:
 		first_gate_type = FPVGate.GateType.HEALTH
 
 	for gate_index: int in range(gate_count):
+		var gate_size_index: int = _rng.randi_range(
+			FPVGate.GateSize.MEDIUM,
+			FPVGate.GateSize.LARGE
+		)
+		var gate_radius: float = (
+			FPVGate.BASE_TRIGGER_RADIUS
+			* FPVGate.GATE_SCALE_FACTORS[gate_size_index]
+		)
 		var candidate: Vector3 = Vector3.ZERO
 		var accepted: bool = false
 		for _attempt: int in range(MAX_ATTEMPTS):
-			var angle: float = _rng.randf_range(0.0, TAU)
-			var radius: float = _rng.randf_range(
+			candidate = _random_sphere_position(
 				POWER_GATE_MIN_RADIUS,
 				POWER_GATE_MAX_RADIUS
 			)
-			candidate = Vector3(
-				cos(angle) * radius,
-				_rng.randf_range(-120.0, 120.0),
-				sin(angle) * radius
-			)
-			if _is_power_gate_position_clear(candidate, 6.8):
+			if _is_power_gate_position_clear(candidate, gate_radius):
 				accepted = true
 				break
 
@@ -457,10 +462,6 @@ func _generate_power_up_gates(parent: Node3D, tree: SceneTree) -> bool:
 				if first_gate_type == FPVGate.GateType.SHIELD
 				else FPVGate.GateType.SHIELD
 			)
-		var gate_size_index: int = _rng.randi_range(
-			FPVGate.GateSize.SMALL,
-			FPVGate.GateSize.MEDIUM
-		)
 		var gate: FPVGate = _create_gate(
 			parent,
 			"PowerUpGate%02d" % (gate_index + 1),
@@ -514,10 +515,10 @@ func _create_gate(
 ) -> FPVGate:
 	var gate_scene: PackedScene = MEDIUM_GATE_SCENE
 	match gate_size_index:
-		FPVGate.GateSize.SMALL:
-			gate_scene = SMALL_GATE_SCENE
 		FPVGate.GateSize.LARGE:
 			gate_scene = LARGE_GATE_SCENE
+		FPVGate.GateSize.CHECKPOINT:
+			gate_scene = CHECKPOINT_GATE_SCENE
 
 	var gate: FPVGate = gate_scene.instantiate() as FPVGate
 	if gate == null:
@@ -525,10 +526,10 @@ func _create_gate(
 		return null
 	gate.name = gate_name
 	match gate_size_index:
-		FPVGate.GateSize.SMALL:
-			gate.gate_size = FPVGate.GateSize.SMALL
 		FPVGate.GateSize.LARGE:
 			gate.gate_size = FPVGate.GateSize.LARGE
+		FPVGate.GateSize.CHECKPOINT:
+			gate.gate_size = FPVGate.GateSize.CHECKPOINT
 		_:
 			gate.gate_size = FPVGate.GateSize.MEDIUM
 	match gate_type:
@@ -540,22 +541,47 @@ func _create_gate(
 			gate.gate_type = FPVGate.GateType.PATH
 	parent.add_child(gate)
 	gate.position = position
-	gate.look_at(Vector3.ZERO, Vector3.UP)
+	if gate_size_index == FPVGate.GateSize.CHECKPOINT:
+		var dir_to_center: Vector3 = (Vector3.ZERO - gate.global_position).normalized()
+		gate.look_at(Vector3.ZERO, _safe_up_for_direction(dir_to_center))
+	else:
+		gate.rotation = Vector3(
+			_rng.randf_range(0.0, TAU),
+			_rng.randf_range(0.0, TAU),
+			_rng.randf_range(0.0, TAU)
+		)
 	return gate
+
+
+func _random_sphere_position(min_radius: float, max_radius: float) -> Vector3:
+	var direction: Vector3 = Vector3(
+		_rng.randfn(),
+		_rng.randfn(),
+		_rng.randfn()
+	)
+	if direction.length_squared() < 0.000001:
+		direction = Vector3.UP
+	return direction.normalized() * _rng.randf_range(min_radius, max_radius)
+
+
+func _safe_up_for_direction(direction: Vector3) -> Vector3:
+	if absf(direction.dot(Vector3.UP)) > 0.98:
+		return Vector3.FORWARD
+	return Vector3.UP
 
 
 func _generate_spawn_transforms(parent: Node3D) -> void:
 	for spawn_index: int in range(8):
-		var angle: float = TAU * float(spawn_index) / 8.0
-		var spawn_position: Vector3 = Vector3(
-			cos(angle) * SPAWN_RADIUS,
-			0.0,
-			sin(angle) * SPAWN_RADIUS
-		)
+		var spawn_offset: Vector3 = Vector3(
+			1.0 if (spawn_index & 1) == 0 else -1.0,
+			1.0 if (spawn_index & 2) == 0 else -1.0,
+			1.0 if (spawn_index & 4) == 0 else -1.0
+		).normalized() * SPAWN_RADIUS
+		var spawn_position: Vector3 = spawn_offset
 		var assigned_gate: FPVGate = checkpoint_gates[spawn_index % checkpoint_gates.size()]
 		var direction: Vector3 = assigned_gate.position - spawn_position
 		var spawn_transform: Transform3D = Transform3D(
-			Basis.looking_at(direction, Vector3.UP),
+			Basis.looking_at(direction, _safe_up_for_direction(direction.normalized())),
 			spawn_position
 		)
 		spawn_transforms.append(spawn_transform)

@@ -44,7 +44,7 @@ func _ready() -> void:
 			_seed_request_timer.start()
 			_request_match_seed.rpc_id(1)
 	else:
-		_set_loading_progress(5.0, "Preparing arena sector...")
+		_set_loading_progress(5.0, "Preparing 1.4 km spherical arena...")
 		await _initialize_arena(_generate_match_seed())
 
 
@@ -221,7 +221,7 @@ func _create_loading_overlay() -> void:
 	content.add_child(_loading_seed_label)
 
 	_loading_status_label = Label.new()
-	_loading_status_label.text = "Preparing arena sector..."
+	_loading_status_label.text = "Preparing 1.4 km spherical arena..."
 	_loading_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_loading_status_label.add_theme_color_override("font_color", Color(0.82, 0.88, 0.96))
 	content.add_child(_loading_status_label)

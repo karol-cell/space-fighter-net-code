@@ -3,9 +3,9 @@ class_name FPVGate
 extends Area3D
 
 enum GateType { PATH, SHIELD, HEALTH, CUSTOM }
-enum GateSize { SMALL, MEDIUM, LARGE }
+enum GateSize { MEDIUM, LARGE, CHECKPOINT }
 
-const GATE_SCALE_FACTORS: Array[float] = [0.65, 1.0, 1.55]
+const GATE_SCALE_FACTORS: Array[float] = [1.25, 1.85, 2.65]
 const BASE_MODEL_SCALE: float = 10.0
 const BASE_TRIGGER_RADIUS: float = 6.8
 const BASE_TRIGGER_HEIGHT: float = 4.0

@@ -1,4 +1,4 @@
-[gd_scene load_steps=26 format=3 uid="uid://test_arena_scene"]
+[gd_scene load_steps=25 format=3 uid="uid://test_arena_scene"]
 
 [ext_resource type="PackedScene" path="res://Entities/Ship/BaseShip.tscn" id="1_baseship_scene"]
 [ext_resource type="Script" path="res://Entities/Controllers/PCRig.gd" id="2_pcrig"]
@@ -8,7 +8,6 @@
 [ext_resource type="Script" path="res://Scenes/TestArena.gd" id="7_test_arena"]
 [ext_resource type="PackedScene" path="res://Assets/Models/moon.glb" id="9_moon_model"]
 [ext_resource type="PackedScene" path="res://Entities/Course/FPVGate.tscn" id="10_fpv_gate"]
-[ext_resource type="PackedScene" path="res://Entities/Course/FPVGateSmall.tscn" id="11_fpv_gate_small"]
 [ext_resource type="PackedScene" path="res://Entities/Course/FPVGateMedium.tscn" id="12_fpv_gate_medium"]
 [ext_resource type="PackedScene" path="res://Entities/Course/FPVGateLarge.tscn" id="13_fpv_gate_large"]
 
@@ -333,7 +332,7 @@ shape = SubResource("SphereShape3D_moon")
 
 [node name="RaceCourse" type="Node3D" parent="Landmarks"]
 
-[node name="Gate01" parent="Landmarks/RaceCourse" instance=ExtResource("11_fpv_gate_small")]
+[node name="Gate01" parent="Landmarks/RaceCourse" instance=ExtResource("12_fpv_gate_medium")]
 position = Vector3(0, 0, -35)
 
 [node name="Gate02" parent="Landmarks/RaceCourse" instance=ExtResource("12_fpv_gate_medium")]

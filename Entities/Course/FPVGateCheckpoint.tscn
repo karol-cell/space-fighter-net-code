@@ -2,5 +2,5 @@
 
 [ext_resource type="PackedScene" path="res://Entities/Course/FPVGate.tscn" id="1_gate_base"]
 
-[node name="FPVGateSmall" instance=ExtResource("1_gate_base")]
-gate_size = 0
+[node name="FPVGateCheckpoint" instance=ExtResource("1_gate_base")]
+gate_size = 2
