@@ -1,9 +1,158 @@
 class_name TestArena
 extends Node3D
 
+const BASE_SHIP_SCENE: PackedScene = preload("res://Entities/Ship/BaseShip.tscn")
+
+@onready var ships_node: Node3D = $Ships
+@onready var ship_spawner: MultiplayerSpawner = $ShipSpawner
+@onready var flight_hud: FlightHUD = $FlightHUD
+@onready var pause_overlay: PauseOverlay = $PauseOverlay
+
+var _spawned_rig_peer_id: int = 0
+
 func _ready() -> void:
 	_configure_celestial_lighting()
 	_configure_surface_materials()
+
+	ship_spawner.spawn_function = Callable(self, "_create_spawned_ship")
+	ship_spawner.spawned.connect(_on_ship_spawned)
+
+	if NetworkManager:
+		NetworkManager.player_connected.connect(_on_player_connected)
+		NetworkManager.player_disconnected.connect(_on_player_disconnected)
+
+	if multiplayer.has_multiplayer_peer():
+		if multiplayer.is_server():
+			_spawn_existing_players()
+		else:
+			_request_player_ship.rpc_id(1, clampi(SettingsManager.selected_ship_index, 0, 2))
+			call_deferred("_bind_local_ship_when_ready")
+	else:
+		_spawn_ship(1)
+		call_deferred("_bind_local_ship_when_ready")
+
+
+func _spawn_existing_players() -> void:
+	_spawn_ship(1)
+	for peer_id: int in multiplayer.get_peers():
+		_spawn_ship(peer_id)
+
+
+func _on_player_connected(peer_id: int) -> void:
+	if multiplayer.is_server():
+		_spawn_ship(peer_id)
+
+
+func _on_player_disconnected(peer_id: int) -> void:
+	if multiplayer.is_server():
+		_despawn_ship(peer_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_player_ship(requested_ship_index: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id != 0:
+		var ship_index: int = clampi(requested_ship_index, 0, 2)
+		NetworkManager.player_ship_selections[sender_id] = ship_index
+		_spawn_ship(sender_id, ship_index)
+
+
+func _spawn_ship(peer_id: int, requested_ship_index: int = -1) -> void:
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+	if _find_ship(peer_id) != null:
+		if requested_ship_index >= 0:
+			var existing_ship: BaseShip = _find_ship(peer_id)
+			existing_ship.set_selected_ship_index(requested_ship_index)
+			existing_ship.sync_ship_selection.rpc(requested_ship_index)
+		return
+	var ship_index: int = int(NetworkManager.player_ship_selections.get(peer_id, SettingsManager.selected_ship_index))
+	var spawn_data: Dictionary = {
+		"peer_id": peer_id,
+		"ship_index": clampi(ship_index, 0, 2),
+	}
+	if multiplayer.has_multiplayer_peer():
+		ship_spawner.spawn(spawn_data)
+		if peer_id == multiplayer.get_unique_id():
+			call_deferred("_bind_local_ship_when_ready")
+	else:
+		var ship: BaseShip = _create_spawned_ship(spawn_data) as BaseShip
+		ships_node.add_child(ship)
+		call_deferred("_bind_local_ship_when_ready")
+
+
+func _create_spawned_ship(spawn_data: Variant) -> Node:
+	var spawn_map: Dictionary = spawn_data as Dictionary
+	var peer_id: int = int(spawn_map.get("peer_id", 1))
+	var ship_index: int = clampi(int(spawn_map.get("ship_index", 0)), 0, 2)
+	var ship: BaseShip = BASE_SHIP_SCENE.instantiate() as BaseShip
+	ship.name = "Ship_%d" % peer_id
+	ship.owner_peer_id = peer_id
+	ship.set_multiplayer_authority(1)
+	ship.global_position = _get_spawn_position(peer_id)
+	ship.set_selected_ship_index(ship_index)
+	return ship
+
+
+func _get_spawn_position(peer_id: int) -> Vector3:
+	var peer_index: int = peer_id - 1
+	var row: int = peer_index / 4
+	var column: int = peer_index % 4
+	return Vector3(float(column - 1) * 12.0, 0.0, float(row) * -12.0)
+
+
+func _despawn_ship(peer_id: int) -> void:
+	var ship: BaseShip = _find_ship(peer_id)
+	if ship:
+		ship.queue_free()
+
+
+func _find_ship(peer_id: int) -> BaseShip:
+	for child: Node in ships_node.get_children():
+		if child is BaseShip:
+			var ship: BaseShip = child as BaseShip
+			if ship.owner_peer_id == peer_id:
+				return ship
+	return null
+
+
+func _on_ship_spawned(spawned_node: Node) -> void:
+	if not spawned_node is BaseShip:
+		return
+	var local_peer_id: int = multiplayer.get_unique_id()
+	call_deferred("_try_bind_local_ship", local_peer_id)
+
+
+func _bind_local_ship_when_ready() -> void:
+	var local_peer_id: int = 1
+	if multiplayer.has_multiplayer_peer():
+		local_peer_id = multiplayer.get_unique_id()
+	call_deferred("_try_bind_local_ship", local_peer_id)
+
+
+func _try_bind_local_ship(peer_id: int) -> bool:
+	if _spawned_rig_peer_id == peer_id:
+		return true
+	var ship: BaseShip = _find_ship(peer_id)
+	if ship == null:
+		return false
+
+	var existing_rig: PCRig = get_node_or_null("PCRig_%d" % peer_id) as PCRig
+	if existing_rig:
+		existing_rig.queue_free()
+
+	var rig: PCRig = PCRig.new()
+	rig.name = "PCRig_%d" % peer_id
+	rig.target_ship = ship
+	add_child(rig)
+	_spawned_rig_peer_id = peer_id
+
+	ship.set_as_local_player(true)
+	flight_hud.set_target_ship(ship)
+	pause_overlay.flight_rig = rig
+	return true
 
 
 func _configure_celestial_lighting() -> void:

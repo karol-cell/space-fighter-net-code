@@ -9,6 +9,7 @@ A 3D first-person space combat multiplayer prototype built in **Godot 4.7** (**F
   - **Local ENet:** Direct IP (port `7777`) for LAN, Radmin VPN, or local single-PC multi-instance testing.
 - **Game Mode:** Free-for-All Deathmatch.
 - **Ship selection:** Choose among three imported ship models in the main menu; the selection is saved in `user://settings.cfg` and synced to peers when the arena ship is initialized. Camera, thruster effects, and lasers use per-ship `Marker3D` mounts.
+- **Per-player ships:** Every connected peer receives a separate arena ship. The server owns the ship physics; only that peer's local controller can send input to its owned ship.
 - **FPV course gates:** White `PATH` gates mark the route, blue `SHIELD` gates restore shields, red `HEALTH` gates repair hull, and purple `CUSTOM` gates provide an extensible color option.
 
 ---

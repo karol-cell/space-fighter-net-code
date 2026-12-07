@@ -64,7 +64,7 @@ var _base_forward_acceleration: float = 35.0
 var _base_pitch_speed: float = 1.8
 var _base_yaw_speed: float = 1.5
 var _base_roll_speed: float = 2.2
-var selected_ship_index: int = 0
+var selected_ship_index: int = -1
 
 var left_muzzle: Marker3D = null
 var right_muzzle: Marker3D = null
@@ -92,7 +92,9 @@ func _ready() -> void:
 	_base_yaw_speed = yaw_speed
 	_base_roll_speed = roll_speed
 	_spawn_transform = global_transform
-	_apply_ship_variant(SettingsManager.selected_ship_index)
+	if selected_ship_index < 0:
+		selected_ship_index = clampi(SettingsManager.selected_ship_index, 0, 2)
+	_apply_ship_variant(selected_ship_index)
 
 	if shield_bubble:
 		var base_shield_mat: Material = shield_bubble.get_active_material(0)
@@ -106,7 +108,9 @@ func _ready() -> void:
 
 
 func set_selected_ship_index(index: int) -> void:
-	_apply_ship_variant(index)
+	selected_ship_index = clampi(index, 0, 2)
+	if is_node_ready():
+		_apply_ship_variant(selected_ship_index)
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -492,6 +496,10 @@ func _check_collisions(delta: float, pre_slide_velocity: Vector3) -> void:
 
 @rpc("any_peer", "call_local", "unreliable_ordered")
 func _sync_input(p_throttle: float, p_strafe: Vector2, p_rotation: Vector3, p_boosting: bool, p_fire: bool) -> void:
+	if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		var sender_id: int = multiplayer.get_remote_sender_id()
+		if sender_id != 0 and sender_id != owner_peer_id:
+			return
 	throttle_input = p_throttle
 	strafe_input = p_strafe
 	rotation_input = p_rotation

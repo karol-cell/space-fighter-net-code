@@ -15,6 +15,7 @@ const MAX_CLIENTS: int = 8
 var multiplayer_peer: MultiplayerPeer = null
 var player_scores: Dictionary = {}
 var player_names: Dictionary = {}
+var player_ship_selections: Dictionary = {}
 
 
 func _ready() -> void:
@@ -64,6 +65,7 @@ func host_game(port: int = DEFAULT_PORT) -> Error:
 	multiplayer.multiplayer_peer = multiplayer_peer
 	player_scores[1] = { "kills": 0, "deaths": 0 }
 	player_names[1] = get_local_player_name()
+	player_ship_selections[1] = clampi(SettingsManager.selected_ship_index, 0, 2)
 	print("NetworkManager: Local ENet server created on port %d" % port)
 	return OK
 
@@ -108,6 +110,7 @@ func _on_steam_lobby_created(lobby_id: int) -> void:
 	multiplayer.multiplayer_peer = multiplayer_peer
 	player_scores[1] = { "kills": 0, "deaths": 0 }
 	player_names[1] = get_local_player_name()
+	player_ship_selections[1] = clampi(SettingsManager.selected_ship_index, 0, 2)
 	print("NetworkManager: Steam P2P host created for lobby %d" % lobby_id)
 	connection_succeeded.emit()
 
@@ -143,6 +146,7 @@ func disconnect_from_game() -> void:
 	multiplayer_peer = null
 	player_scores.clear()
 	player_names.clear()
+	player_ship_selections.clear()
 	print("NetworkManager: Disconnected from game.")
 
 
@@ -172,6 +176,43 @@ func record_death(victim_id: int) -> void:
 	_broadcast_scores.rpc(player_scores)
 
 
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func submit_ship_input(
+	owner_peer_id: int,
+	throttle: float,
+	strafe: Vector2,
+	rotation: Vector3,
+	boosting: bool,
+	fire: bool
+) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id != owner_peer_id:
+		return
+
+	var current_scene: Node = get_tree().current_scene
+	if current_scene == null:
+		return
+	var ship: BaseShip = current_scene.find_child(
+		"Ship_%d" % owner_peer_id,
+		true,
+		false
+	) as BaseShip
+	if ship == null or ship.owner_peer_id != owner_peer_id:
+		return
+
+	ship.throttle_input = clampf(throttle, -1.0, 1.0)
+	ship.strafe_input = strafe.limit_length(1.0)
+	ship.rotation_input = Vector3(
+		clampf(rotation.x, -1.0, 1.0),
+		clampf(rotation.y, -1.0, 1.0),
+		clampf(rotation.z, -1.0, 1.0)
+	)
+	ship.is_boosting = boosting
+	ship.fire_primary_input = fire
+
+
 @rpc("any_peer", "call_local", "reliable")
 func _register_player_name(p_name: String) -> void:
 	var sender_id: int = multiplayer.get_remote_sender_id()
@@ -180,6 +221,14 @@ func _register_player_name(p_name: String) -> void:
 	player_names[sender_id] = p_name
 	if multiplayer.is_server():
 		_broadcast_names.rpc(player_names)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func _register_ship_selection(index: int) -> void:
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id == 0:
+		sender_id = multiplayer.get_unique_id()
+	player_ship_selections[sender_id] = clampi(index, 0, 2)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -198,6 +247,7 @@ func _on_peer_connected(id: int) -> void:
 	print("NetworkManager: Peer connected: %d" % id)
 	if multiplayer.is_server():
 		player_scores[id] = { "kills": 0, "deaths": 0 }
+		player_ship_selections[id] = 0
 		_broadcast_scores.rpc(player_scores)
 		_broadcast_names.rpc(player_names)
 	player_connected.emit(id)
@@ -212,12 +262,15 @@ func _on_peer_disconnected(id: int) -> void:
 		if player_names.has(id):
 			player_names.erase(id)
 			_broadcast_names.rpc(player_names)
+		if player_ship_selections.has(id):
+			player_ship_selections.erase(id)
 	player_disconnected.emit(id)
 
 
 func _on_connected_to_server() -> void:
 	print("NetworkManager: Successfully connected to server.")
 	_register_player_name.rpc_id(1, get_local_player_name())
+	_register_ship_selection.rpc_id(1, clampi(SettingsManager.selected_ship_index, 0, 2))
 	connection_succeeded.emit()
 
 

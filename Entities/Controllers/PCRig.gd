@@ -35,6 +35,7 @@ var _shake_intensity: float = 0.0
 var _camera_shake_scale: float = 1.0
 var _controls_paused: bool = false
 var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _is_local_player: bool = false
 
 const MOUSE_STICK_RADIUS: float = 180.0
 
@@ -51,13 +52,12 @@ func _ready() -> void:
 	if target_ship:
 		var selected_ship_index: int = clampi(SettingsManager.selected_ship_index, 0, 2)
 		var peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
-		target_ship.owner_peer_id = peer_id
-		target_ship.set_multiplayer_authority(peer_id)
+		_is_local_player = target_ship.owner_peer_id == peer_id
 		target_ship.set_selected_ship_index(selected_ship_index)
-		if multiplayer.has_multiplayer_peer():
+		if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
 			target_ship.sync_ship_selection.rpc(selected_ship_index)
 
-		if not multiplayer.has_multiplayer_peer() or peer_id == 1 or target_ship.is_multiplayer_authority():
+		if not multiplayer.has_multiplayer_peer() or _is_local_player:
 			target_ship.set_as_local_player(true)
 			if not target_ship.damage_taken.is_connected(_on_target_ship_damage_taken):
 				target_ship.damage_taken.connect(_on_target_ship_damage_taken)
@@ -76,8 +76,7 @@ func _ready() -> void:
 func _on_target_ship_damage_taken(_is_shield_hit: bool, hull_hit: bool) -> void:
 	if not target_ship:
 		return
-	var is_local_auth: bool = not multiplayer.has_multiplayer_peer() or target_ship.is_multiplayer_authority()
-	if not is_local_auth:
+	if not _is_local_player:
 		return
 	var strength: float = shake_hull_strength if hull_hit else shake_shield_strength
 	_shake_intensity = maxf(_shake_intensity, strength * _camera_shake_scale)
@@ -180,13 +179,15 @@ func _physics_process(delta: float) -> void:
 		if space_dust_particles:
 			space_dust_particles.emitting = false
 		return
+	if multiplayer.has_multiplayer_peer() and not _is_local_player:
+		return
 
 	# Match cockpit camera transform so space dust emitter stays centered around pilot
 	var cam: Camera3D = target_ship.camera_3d if target_ship.camera_3d else (target_ship.get_node_or_null("Camera3D") as Camera3D)
 	if cam:
 		global_transform = cam.global_transform
 
-	var is_local_auth: bool = not multiplayer.has_multiplayer_peer() or target_ship.is_multiplayer_authority()
+	var is_local_auth: bool = not multiplayer.has_multiplayer_peer() or _is_local_player
 
 	# Cockpit Speed Feel: Dynamic FOV, Camera Impact Shake & local Space-Dust Streaks
 	if is_local_auth and cam and cam.current:
@@ -269,7 +270,22 @@ func _dispatch_control_input(
 	fire: bool
 ) -> void:
 	if multiplayer.has_multiplayer_peer():
-		target_ship._sync_input.rpc(throttle, strafe, rotation, boosting, fire)
+		if multiplayer.is_server():
+			target_ship.throttle_input = throttle
+			target_ship.strafe_input = strafe
+			target_ship.rotation_input = rotation
+			target_ship.is_boosting = boosting
+			target_ship.fire_primary_input = fire
+		else:
+			NetworkManager.submit_ship_input.rpc_id(
+				1,
+				target_ship.owner_peer_id,
+				throttle,
+				strafe,
+				rotation,
+				boosting,
+				fire
+			)
 	else:
 		target_ship.throttle_input = throttle
 		target_ship.strafe_input = strafe
