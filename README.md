@@ -8,6 +8,8 @@ A 3D first-person space combat multiplayer prototype built in **Godot 4.7** (**F
   - **SteamWORKS (GodotSteam):** Public P2P lobbies, Steam invites, and nicknames for internet play.
   - **Local ENet:** Direct IP (port `7777`) for LAN, Radmin VPN, or local single-PC multi-instance testing.
 - **Game Mode:** Free-for-All Deathmatch.
+- **Ship selection:** Choose among three imported ship models in the main menu; the selection is saved in `user://settings.cfg` and synced to peers when the arena ship is initialized. Camera, thruster effects, and lasers use per-ship `Marker3D` mounts.
+- **FPV course gates:** White `PATH` gates mark the route, blue `SHIELD` gates restore shields, red `HEALTH` gates repair hull, and purple `CUSTOM` gates provide an extensible color option.
 
 ---
 
@@ -19,21 +21,45 @@ This project uses **GodotSteam GDExtension**.
 
 ---
 
+### Gamepad Controls (FPV Mode 2)
+* **Left Stick:** Throttle (Up/Down) & Yaw (Left/Right)
+* **Right Stick:** Pitch (Up/Down) & Roll (Left/Right)
+* **Menus:** D-pad or Left Stick to navigate, **A** to select, **B** to go back, and **Start/Menu** to pause or resume.
+* Axis inversion, deadzone, sensitivity, and expo can be adjusted in **Settings** (Main Menu or `Esc` in-game).
+
+#### Troubleshooting: Gamepad Not Responding with Steam Running
+If Steam intercepts your controller as a mouse/keyboard while `GodotSteam` is active, disable **Steam Input** for the desktop and test app:
+1. **Desktop Layout:** Open `Steam → Settings → Controller → Desktop Layout → Edit` and turn **off** *Use Steam Input translation*.
+2. **Spacewar (AppID 480):** In your Steam Library, open `Spacewar → Properties → Controller` and set the override to **Disable Steam Input**.
+
+---
+
 ## Controls
 
-All `InputMap` actions use a `0.15` deadzone with dual **Keyboard + Mouse** and **Xbox Controller** bindings:
+Flight and combat `InputMap` actions use a `0.15` deadzone with dual **Keyboard + Mouse** and **Xbox Controller** bindings. UI directional actions use a `0.2` deadzone and apply to every connected joypad:
+
+The gamepad layout is **FPV Mode 2**: the left stick controls throttle and yaw; the right stick controls pitch and roll. Mouse flight uses a virtual stick: mouse motion deflects the stick, then it springs back toward center using the configured deadzone, response curve, and return rate.
 
 | Action / Function | Keyboard + Mouse | Xbox Controller |
 | :--- | :--- | :--- |
-| **Pitch Up / Down** | Mouse Y / `Up` & `Down` Arrows | Right Stick Y |
-| **Yaw Left / Right** | Mouse X / `Left` & `Right` Arrows | Right Stick X |
-| **Roll Left / Right** | `Q` / `E` | `LB` / `RB` |
+| **Pitch Up / Down** | Virtual mouse Y / `Up` & `Down` Arrows | Right Stick Y |
+| **Yaw Left / Right** | Virtual mouse X / `Left` & `Right` Arrows | Left Stick X |
+| **Roll Left / Right** | `Q` / `E` | Right Stick X |
 | **Thrust Forward / Back** | `W` / `S` | Left Stick Y |
-| **Strafe Left / Right** | `A` / `D` | Left Stick X |
+| **Strafe Left / Right** | `A` / `D` | Left / Right Bumpers or D-Pad |
 | **Strafe Up / Down** | `Space` / `Ctrl` | `D-Pad Up` (or `L3`) / `D-Pad Down` (or `B`) |
 | **Fire Primary** | `Left Mouse Button` | `RT` (Right Trigger) |
 | **Boost** | `Left Shift` | `LT` (Left Trigger) or `A` |
-| **Toggle Mouse Capture** | `Escape` | — |
+| **Toggle Mouse Flight** | `M` | — |
+| **Apply 25 Test Damage** | `K` | — |
+| **Pause / release mouse** | `Escape` | `Start / Menu` |
+| **Menu select / back** | `Enter / Space` / `Escape` | `A` / `B` |
+| **Menu navigation** | Arrow keys | D-pad / Left Stick |
+| **Re-capture mouse** | Left click | — |
+
+Use **Settings** from the main menu or the in-game pause menu to adjust and persist steering, display, and camera-shake settings in `user://settings.cfg`. Select **Return to Lobby** in the pause menu to disconnect from the active ENet or Steam session and return to the main menu.
+
+Choose **Ship 1 - Red Panda**, **Ship 2 - Flamingo**, or **Ship 3 - Frog** with the **Select Ship** control on the main menu. Fly through the color-coded FPV gate route in the test arena: white gates are path markers, blue gates recharge shields, and red gates restore hull. Gate colors/mechanics support future custom types.
 
 ---
 
@@ -62,13 +88,14 @@ All `InputMap` actions use a `0.15` deadzone with dual **Keyboard + Mouse** and 
 ```text
 space-fighter-net-code/
 ├── Assets/                # Meshes, textures, materials, shaders, audio, VFX
-├── Core/                  # Match rules, game state, shared types/constants
+├── Core/                  # Shared settings manager and game-wide utilities
 ├── Entities/
 │   ├── Controllers/       # Input/AI/VR rigs (PCRig.gd)
+│   ├── Course/            # FPV gates and course interactions
 │   └── Ship/              # Ship doll scene & script (BaseShip.tscn, BaseShip.gd)
 ├── Network/               # SteamManager.gd & NetworkManager.gd
 ├── Scenes/                # Playable 3D arenas (TestArena.tscn)
-├── UI/                    # Menus and HUD (MainMenu.*, FlightHUD.*)
+├── UI/                    # Main menu, settings/pause overlays, and flight HUD
 ├── .clinerules            # Project architecture & coding rules
 ├── ARCHITECTURE.md        # Technical map of scripts, scenes, and RPCs
 ├── README.md              # Project overview and controls
