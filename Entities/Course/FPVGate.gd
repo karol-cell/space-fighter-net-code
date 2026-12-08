@@ -12,6 +12,24 @@ const BASE_MODEL_SCALE: float = 10.0
 const BASE_TRIGGER_RADIUS: float = 6.8
 const BASE_TRIGGER_HEIGHT: float = 4.0
 const POWERUP_COOLDOWN_SEC: float = 10.0
+const INNER_PORTAL_SHADER: String = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+
+uniform vec4 gate_color : source_color = vec4(0.15, 0.78, 1.0, 1.0);
+uniform float glow_strength = 4.0;
+
+void fragment() {
+	float r = length(UV * 2.0 - 1.0);
+	if (r > 1.0) {
+		discard;
+	}
+	float grad = smoothstep(0.55, 1.0, r);
+	ALBEDO = gate_color.rgb * grad;
+	EMISSION = gate_color.rgb * glow_strength * grad;
+	ALPHA = grad * 0.85;
+}
+"""
 
 @export var gate_size: GateSize = GateSize.MEDIUM:
 	set(value):
@@ -71,6 +89,10 @@ func _apply_gate_size() -> void:
 		return
 
 	gate_model.scale = Vector3.ONE * (BASE_MODEL_SCALE * scale_factor)
+	var radial_disc: QuadMesh = QuadMesh.new()
+	radial_disc.size = Vector2.ONE * (BASE_TRIGGER_RADIUS * 2.0 * 1.22)
+	neon_ring.mesh = radial_disc
+	neon_ring.rotation_degrees = Vector3.ZERO
 	neon_ring.scale = Vector3.ONE * scale_factor
 	rim_colliders.scale = Vector3.ONE * scale_factor
 	gate_inner_radius = BASE_TRIGGER_RADIUS * scale_factor
@@ -162,13 +184,10 @@ func set_gate_active(active: bool) -> void:
 		beacon_material.emission_energy_multiplier = 4.5 if active else 0.12
 	var neon_ring: MeshInstance3D = get_node_or_null("InnerNeonRing") as MeshInstance3D
 	if neon_ring != null:
-		var is_powerup: bool = _is_powerup_gate()
-		neon_ring.visible = active if is_powerup else true
-		var neon_material: StandardMaterial3D = neon_ring.material_override as StandardMaterial3D
-		if neon_material != null:
-			neon_material.emission_energy_multiplier = (
-				4.0 if active or not is_powerup else 0.0
-			)
+		neon_ring.visible = active
+		var portal_material: ShaderMaterial = neon_ring.material_override as ShaderMaterial
+		if portal_material != null:
+			portal_material.set_shader_parameter("glow_strength", 4.0 if active else 0.0)
 
 
 func initialize_powerup_cooldown() -> void:
@@ -259,27 +278,18 @@ func _update_gate_color() -> void:
 		push_error("FPVGate requires an InnerNeonRing MeshInstance3D.")
 		return
 
-	var gate_color: Color = custom_color
-	match gate_type:
-		GateType.PATH:
-			gate_color = Color(1.0, 1.0, 1.0)
-		GateType.SHIELD:
-			gate_color = Color(0.15, 0.55, 1.0)
-		GateType.HEALTH:
-			gate_color = Color(1.0, 0.15, 0.15)
-		GateType.FLARES:
-			gate_color = Color(0.2, 1.0, 0.35)
-		GateType.MISSILE:
-			gate_color = Color(1.0, 0.45, 0.05)
-
-	var neon_material: StandardMaterial3D = neon_ring.material_override as StandardMaterial3D
-	if neon_material == null:
-		neon_material = StandardMaterial3D.new()
-		neon_ring.material_override = neon_material
-	neon_material.albedo_color = gate_color
-	neon_material.emission_enabled = true
-	neon_material.emission = gate_color
-	neon_material.emission_energy_multiplier = 4.0
+	var portal_material: ShaderMaterial = neon_ring.material_override as ShaderMaterial
+	if portal_material == null:
+		var portal_shader: Shader = Shader.new()
+		portal_shader.code = INNER_PORTAL_SHADER
+		portal_material = ShaderMaterial.new()
+		portal_material.shader = portal_shader
+		neon_ring.material_override = portal_material
+	var gate_color: Color = _get_gate_function_color()
+	if gate_type == GateType.PATH and gate_size != GateSize.CHECKPOINT:
+		gate_color = Color(1.0, 1.0, 1.0)
+	portal_material.set_shader_parameter("gate_color", gate_color)
+	portal_material.set_shader_parameter("glow_strength", 4.0)
 	_update_side_rim_color()
 
 
@@ -379,19 +389,18 @@ func _flash_inner_ring() -> void:
 	var neon_ring: MeshInstance3D = get_node_or_null("InnerNeonRing") as MeshInstance3D
 	if neon_ring == null:
 		return
-	var neon_material: StandardMaterial3D = neon_ring.material_override as StandardMaterial3D
-	if neon_material == null:
+	var portal_material: ShaderMaterial = neon_ring.material_override as ShaderMaterial
+	if portal_material == null:
 		return
 	if gate_type == GateType.PATH:
-		neon_material.albedo_color = Color(0.25, 1.0, 0.95)
-		neon_material.emission = Color(0.25, 1.0, 0.95)
-	neon_material.emission_energy_multiplier = 16.0
+		portal_material.set_shader_parameter("gate_color", Color(0.25, 1.0, 0.95))
+	portal_material.set_shader_parameter("glow_strength", 16.0)
 	if _gate_effect_tween and _gate_effect_tween.is_valid():
 		_gate_effect_tween.kill()
 	_gate_effect_tween = create_tween()
 	_gate_effect_tween.tween_property(
-		neon_material,
-		"emission_energy_multiplier",
+		portal_material,
+		"shader_parameter/glow_strength",
 		4.0,
 		1.0
 	).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)

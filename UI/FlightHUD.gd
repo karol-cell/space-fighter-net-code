@@ -39,6 +39,8 @@ var _missile_lock_warning: Label
 var _incoming_missile_warning: Label
 var _respawn_countdown_label: Label
 var _respawn_countdown_remaining: float = 0.0
+var _fps_counter_label: Label
+var _fps_counter_refresh_remaining: float = 0.0
 
 @onready var shield_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/ShieldBar
 @onready var hull_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/HullBar
@@ -60,9 +62,12 @@ func _ready() -> void:
 	_set_mouse_filter_recursive(self)
 	_create_waypoint_tracker()
 	_create_combat_hud()
+	_create_fps_counter()
 	hitmarker.modulate.a = 0.0
 	NetworkManager.scores_updated.connect(_on_scores_updated)
+	SettingsManager.settings_changed.connect(_update_fps_counter)
 	_on_scores_updated(NetworkManager.player_scores)
+	_update_fps_counter()
 
 	if target_ship:
 		set_target_ship(target_ship)
@@ -403,6 +408,24 @@ func _create_combat_hud() -> void:
 	_set_mouse_filter_recursive(_lock_root)
 
 
+func _create_fps_counter() -> void:
+	_fps_counter_label = Label.new()
+	_fps_counter_label.name = "FpsCounter"
+	_fps_counter_label.anchor_left = 1.0
+	_fps_counter_label.anchor_right = 1.0
+	_fps_counter_label.offset_left = -160.0
+	_fps_counter_label.offset_top = 2.0
+	_fps_counter_label.offset_right = -24.0
+	_fps_counter_label.offset_bottom = 24.0
+	_fps_counter_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps_counter_label.add_theme_color_override("font_color", Color(0.2, 0.9, 1.0))
+	_fps_counter_label.add_theme_color_override("font_outline_color", Color(0.01, 0.04, 0.08))
+	_fps_counter_label.add_theme_constant_override("outline_size", 4)
+	_fps_counter_label.add_theme_font_size_override("font_size", 15)
+	_fps_counter_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_fps_counter_label)
+
+
 func _create_alert_label(
 	node_name: String,
 	message: String,
@@ -703,6 +726,10 @@ func _update_waypoint_tracker(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	_fps_counter_refresh_remaining -= _delta
+	if _fps_counter_refresh_remaining <= 0.0:
+		_fps_counter_refresh_remaining = 0.25
+		_update_fps_counter()
 	if not target_ship or target_ship.is_queued_for_deletion():
 		return
 
@@ -729,6 +756,14 @@ func _process(_delta: float) -> void:
 			)
 	_update_combat_hud()
 	_update_waypoint_tracker(_delta)
+
+
+func _update_fps_counter() -> void:
+	if not is_instance_valid(_fps_counter_label):
+		return
+	_fps_counter_label.visible = SettingsManager.show_fps_counter
+	if _fps_counter_label.visible:
+		_fps_counter_label.text = "FPS: %d" % Engine.get_frames_per_second()
 
 
 func _on_health_changed(hull: float, max_h: float, shield: float, max_s: float) -> void:
