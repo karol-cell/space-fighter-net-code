@@ -2,9 +2,12 @@ class_name FlightHUD
 extends CanvasLayer
 
 ## Minimalist sci-fi flight HUD displaying crosshair, hitmarker, shield/hull bars,
-## speed, boost status, and top-right K/D scoreboard.
+## speed, boost status, gate feedback, and top-right K/D scoreboard.
 
 @export var target_ship: BaseShip = null
+
+var _damage_vignette_tween: Tween = null
+var _gate_feedback_tween: Tween = null
 
 @onready var shield_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/ShieldBar
 @onready var hull_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/HullBar
@@ -17,10 +20,9 @@ extends CanvasLayer
 @onready var hitmarker: Control = $CrosshairCenter/Hitmarker
 @onready var scoreboard_label: Label = $TopRightContainer/ScoreboardLabel
 @onready var damage_vignette: ColorRect = $DamageVignette if has_node("DamageVignette") else null
-@onready var gate_feedback_label: Label = $GateFeedbackLabel if has_node("GateFeedbackLabel") else null
-
-var _damage_vignette_tween: Tween = null
-var _gate_feedback_tween: Tween = null
+@onready var gate_feedback_label: Label = (
+	$GateFeedbackLabel if has_node("GateFeedbackLabel") else null
+)
 
 
 func _ready() -> void:
@@ -42,7 +44,7 @@ func _ready() -> void:
 func _set_mouse_filter_recursive(node: Node) -> void:
 	if node is Control:
 		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for child in node.get_children():
+	for child: Node in node.get_children():
 		_set_mouse_filter_recursive(child)
 
 
@@ -63,7 +65,12 @@ func set_target_ship(ship: BaseShip) -> void:
 		target_ship.health_changed.connect(_on_health_changed)
 		target_ship.weapon_fired.connect(_on_weapon_fired)
 		target_ship.damage_taken.connect(_on_damage_taken)
-		_on_health_changed(target_ship.current_hull, target_ship.max_hull, target_ship.current_shield, target_ship.max_shield)
+		_on_health_changed(
+			target_ship.current_hull,
+			target_ship.max_hull,
+			target_ship.current_shield,
+			target_ship.max_shield
+		)
 
 
 func _on_damage_taken(is_shield_hit: bool, hull_hit: bool) -> void:
@@ -135,7 +142,7 @@ func _process(_delta: float) -> void:
 func _on_health_changed(hull: float, max_h: float, shield: float, max_s: float) -> void:
 	if not is_instance_valid(shield_progress) or not is_instance_valid(hull_progress):
 		return
-		
+
 	shield_progress.max_value = max_s
 	shield_progress.value = shield
 	if is_instance_valid(shield_label):
@@ -157,12 +164,13 @@ func _on_weapon_fired(_hit_point: Vector3, hit_success: bool) -> void:
 func _on_scores_updated(scores: Dictionary) -> void:
 	if not is_instance_valid(scoreboard_label):
 		return
-		
+
 	var text: String = "=== DEATHMATCH ==="
-	for peer_id in scores:
-		var stats: Dictionary = scores[peer_id]
-		var k: int = stats.get("kills", 0)
-		var d: int = stats.get("deaths", 0)
+	for peer_id_value: Variant in scores:
+		var peer_id: int = int(peer_id_value)
+		var stats: Dictionary = scores[peer_id_value] as Dictionary
+		var k: int = int(stats.get("kills", 0))
+		var d: int = int(stats.get("deaths", 0))
 		var player_name: String = NetworkManager.get_player_name(peer_id)
 		var label: String = "%s (%d)" % [player_name, peer_id]
 		if multiplayer.has_multiplayer_peer() and peer_id == multiplayer.get_unique_id():

@@ -155,22 +155,24 @@ func disconnect_from_game() -> void:
 
 
 func record_kill(killer_id: int, victim_id: int) -> void:
-	if not multiplayer.is_server():
+	if not multiplayer.is_server() or victim_id <= 0:
 		return
 
-	if not player_scores.has(killer_id):
-		player_scores[killer_id] = { "kills": 0, "deaths": 0 }
+	if killer_id > 0:
+		if not player_scores.has(killer_id):
+			player_scores[killer_id] = { "kills": 0, "deaths": 0 }
 	if not player_scores.has(victim_id):
 		player_scores[victim_id] = { "kills": 0, "deaths": 0 }
 
-	player_scores[killer_id]["kills"] += 1
+	if killer_id > 0:
+		player_scores[killer_id]["kills"] += 1
 	player_scores[victim_id]["deaths"] += 1
 
 	_broadcast_scores.rpc(player_scores)
 
 
 func record_death(victim_id: int) -> void:
-	if not multiplayer.is_server():
+	if not multiplayer.is_server() or victim_id <= 0:
 		return
 
 	if not player_scores.has(victim_id):
@@ -323,6 +325,13 @@ func replicate_ship_state(
 	shield: float,
 	dead: bool
 ) -> void:
+	if (
+		ship == null
+		or ship.owner_peer_id <= 0
+		or ship.get_parent() == null
+		or ship.get_parent().name != "Ships"
+	):
+		return
 	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		return
 	for peer_id_value: Variant in active_arena_peers.keys():

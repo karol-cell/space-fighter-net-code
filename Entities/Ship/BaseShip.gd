@@ -86,6 +86,9 @@ var camera_3d: Camera3D:
 
 
 func _ready() -> void:
+	if get_parent() != null and get_parent().name != "Ships":
+		owner_peer_id = 0
+		_is_local_player = false
 	add_to_group("base_ship")
 	_base_max_forward_speed = max_forward_speed
 	_base_forward_acceleration = forward_acceleration
@@ -117,6 +120,10 @@ func _ready() -> void:
 		shield_bubble.visible = false
 
 	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
+
+
+func _is_arena_player_ship() -> bool:
+	return get_parent() != null and get_parent().name == "Ships" and owner_peer_id > 0
 
 
 func _is_remote_ship() -> bool:
@@ -163,7 +170,7 @@ func set_selected_ship_index(index: int) -> void:
 	selected_ship_index = clampi(index, 0, 2)
 	if prev_idx != selected_ship_index:
 		_has_logged_remote_ship_vis = false
-	if is_node_ready():
+	if is_node_ready() and (prev_idx != selected_ship_index or left_muzzle == null):
 		_apply_ship_variant(selected_ship_index)
 
 
@@ -352,7 +359,7 @@ func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) 
 		st.add_vertex(vertex)
 
 
-func _add_engine_nacelle(position: Vector3, side: float, hull_mat: StandardMaterial3D, dark_mat: StandardMaterial3D) -> void:
+func _add_engine_nacelle(nacelle_pos: Vector3, side: float, hull_mat: StandardMaterial3D, dark_mat: StandardMaterial3D) -> void:
 	var nacelle: MeshInstance3D = MeshInstance3D.new()
 	nacelle.name = "EngineNacelle%s" % ("L" if side < 0.0 else "R")
 	var nacelle_mesh: CylinderMesh = CylinderMesh.new()
@@ -364,7 +371,7 @@ func _add_engine_nacelle(position: Vector3, side: float, hull_mat: StandardMater
 	nacelle.mesh = nacelle_mesh
 	nacelle.material_override = hull_mat
 	nacelle.transform = Transform3D.IDENTITY
-	nacelle.position = position
+	nacelle.position = nacelle_pos
 	nacelle.rotation_degrees.x = 90.0
 	visual_model.add_child(nacelle)
 
@@ -378,12 +385,12 @@ func _add_engine_nacelle(position: Vector3, side: float, hull_mat: StandardMater
 	nozzle_mesh.rings = 24
 	nozzle.mesh = nozzle_mesh
 	nozzle.material_override = dark_mat
-	nozzle.position = position + Vector3(0.0, 0.0, 1.0)
+	nozzle.position = nacelle_pos + Vector3(0.0, 0.0, 1.0)
 	nozzle.rotation_degrees.x = 90.0
 	visual_model.add_child(nozzle)
 
 
-func _add_hull_trim(hull_mat: StandardMaterial3D) -> void:
+func _add_hull_trim(_hull_mat: StandardMaterial3D) -> void:
 	var trim_mat: StandardMaterial3D = StandardMaterial3D.new()
 	trim_mat.albedo_color = Color(0.16, 0.78, 0.96, 1.0)
 	trim_mat.emission_enabled = true
@@ -436,7 +443,9 @@ func set_as_local_player(is_local: bool) -> void:
 
 func _physics_process(delta: float) -> void:
 	if not is_dead and is_node_ready():
-		_enforce_active_variant_visibility()
+		var vm: Node3D = _get_visual_model()
+		if not visible or (vm != null and not vm.visible):
+			_enforce_active_variant_visibility()
 
 	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
 		_update_engine_vfx(delta)
@@ -474,6 +483,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _replicate_authoritative_state() -> void:
+	if not _is_arena_player_ship():
+		return
 	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		return
 	if _is_remote_ship() and not is_dead:
@@ -1456,10 +1467,11 @@ func _ensure_mesh_readability(mesh_instance: MeshInstance3D) -> void:
 func _respawn_authoritative(attacker_peer_id: int) -> void:
 	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
 		return
-	if attacker_peer_id > 0 and NetworkManager.has_method("record_kill"):
-		NetworkManager.record_kill(attacker_peer_id, owner_peer_id)
-	elif attacker_peer_id == 0 and NetworkManager.has_method("record_death"):
-		NetworkManager.record_death(owner_peer_id)
+	if _is_arena_player_ship():
+		if attacker_peer_id > 0 and NetworkManager.has_method("record_kill"):
+			NetworkManager.record_kill(attacker_peer_id, owner_peer_id)
+		elif attacker_peer_id == 0 and NetworkManager.has_method("record_death"):
+			NetworkManager.record_death(owner_peer_id)
 
 	await get_tree().create_timer(3.0).timeout
 
@@ -1478,11 +1490,12 @@ func _respawn_authoritative(attacker_peer_id: int) -> void:
 	is_boosting = false
 	fire_primary_input = false
 
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.randomize()
-	var offset: Vector3 = Vector3(rng.randf_range(-60.0, 60.0), rng.randf_range(-20.0, 20.0), rng.randf_range(-80.0, 80.0))
 	global_transform = _spawn_transform
-	global_transform.origin += offset
+	if _is_arena_player_ship():
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		rng.randomize()
+		var offset: Vector3 = Vector3(rng.randf_range(-60.0, 60.0), rng.randf_range(-20.0, 20.0), rng.randf_range(-80.0, 80.0))
+		global_transform.origin += offset
 	velocity = Vector3.ZERO
 
 	if multiplayer.has_multiplayer_peer():
