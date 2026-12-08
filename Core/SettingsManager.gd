@@ -208,9 +208,11 @@ func apply_graphics_settings() -> void:
 				mini(resolution.x, usable_rect.size.x),
 				mini(resolution.y, usable_rect.size.y)
 			)
-			var centered_origin: Vector2i = usable_rect.position + (
-				usable_rect.size - clamped_size
-			) / 2
+			var centered_offset: Vector2i = Vector2i(
+				floori(float(usable_rect.size.x - clamped_size.x) / 2.0),
+				floori(float(usable_rect.size.y - clamped_size.y) / 2.0)
+			)
+			var centered_origin: Vector2i = usable_rect.position + centered_offset
 			DisplayServer.window_set_size(clamped_size)
 			DisplayServer.window_set_position(centered_origin)
 		_:

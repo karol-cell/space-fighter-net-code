@@ -378,6 +378,26 @@ func _instantiate_ship(peer_id: int, ship_index: int) -> BaseShip:
 
 
 func _get_spawn_position(peer_id: int) -> Vector3:
+	var spawn_slot: int = _get_spawn_slot(peer_id)
+	var spawn_radius: float = 24.0
+	if active_game_mode == SettingsManager.GameMode.TEST_ENVIRONMENT:
+		spawn_radius = ArenaGenerator.HUB_RADIUS + 8.0
+
+	if spawn_slot == 0:
+		return Vector3(-spawn_radius, 0.0, 0.0)
+	if spawn_slot == 1:
+		return Vector3(spawn_radius, 0.0, 0.0)
+
+	var ring_slot: int = spawn_slot - 2
+	var angle: float = TAU * float(ring_slot) / float(NetworkManager.MAX_CLIENTS)
+	return Vector3(
+		sin(angle) * spawn_radius,
+		0.0,
+		cos(angle) * spawn_radius
+	)
+
+
+func _get_spawn_slot(peer_id: int) -> int:
 	var spawn_slot: int = int(_spawn_slots.get(peer_id, -1))
 	if spawn_slot < 0:
 		var occupied_slots: Dictionary = {}
@@ -387,15 +407,7 @@ func _get_spawn_position(peer_id: int) -> Vector3:
 		while occupied_slots.has(spawn_slot):
 			spawn_slot += 1
 		_spawn_slots[peer_id] = spawn_slot
-
-	if spawn_slot == 0:
-		return Vector3(-12.0, 0.0, 0.0)
-	if spawn_slot == 1:
-		return Vector3(12.0, 0.0, 0.0)
-
-	var ring_slot: int = spawn_slot - 2
-	var angle: float = TAU * float(ring_slot) / float(NetworkManager.MAX_CLIENTS)
-	return Vector3(sin(angle) * 24.0, 0.0, cos(angle) * 24.0)
+	return spawn_slot
 
 
 func _despawn_ship(peer_id: int) -> void:
@@ -754,7 +766,8 @@ func _position_ship_for_race(ship: BaseShip) -> void:
 		or ship.owner_peer_id <= 0
 	):
 		return
-	var spawn_index: int = posmod(ship.owner_peer_id - 1, spawn_transforms.size())
+	var spawn_slot: int = _get_spawn_slot(ship.owner_peer_id)
+	var spawn_index: int = posmod(spawn_slot, spawn_transforms.size())
 	var spawn_transform: Transform3D = spawn_transforms[spawn_index]
 	var route_value: Array = _player_routes.get(ship.owner_peer_id, [])
 	var first_gate: FPVGate = route_value[0] as FPVGate if not route_value.is_empty() else null
@@ -792,8 +805,8 @@ func _get_race_player_ids() -> Array[int]:
 func _initialize_race_gameplay() -> void:
 	if _race_gameplay_ready:
 		return
-	var flight_hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
-	if not is_instance_valid(local_ship) or flight_hud == null or _local_route.is_empty():
+	var hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
+	if not is_instance_valid(local_ship) or hud == null or _local_route.is_empty():
 		push_error("TestArena requires a local ship, assigned route, and FlightHUD for race gameplay.")
 		return
 
@@ -861,8 +874,8 @@ func _send_powerup_gate_states(peer_id: int) -> void:
 
 
 func _set_current_race_target() -> void:
-	var flight_hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
-	if flight_hud == null:
+	var hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
+	if hud == null:
 		return
 
 	if _local_route_index < _local_route.size():
@@ -879,7 +892,7 @@ func _set_current_race_target() -> void:
 					checkpoint.set_gate_active(checkpoint == target_gate)
 			if is_instance_valid(local_ship):
 				local_ship.set_race_respawn_destination(target_gate, spawn_transforms)
-			flight_hud.set_race_target(
+			hud.set_race_target(
 				target_gate.global_position,
 				"CHECKPOINT %d / %d" % [_local_route_index + 1, RACE_CHECKPOINT_COUNT],
 				"NEXT TARGET"
@@ -892,7 +905,7 @@ func _set_current_race_target() -> void:
 	if is_instance_valid(local_ship):
 		local_ship.set_race_respawn_destination(null, spawn_transforms)
 	_brighten_spawn_sphere()
-	flight_hud.set_race_target(Vector3.ZERO, "FINAL: RETURN TO SPAWN", "RETURN TO SPAWN")
+	hud.set_race_target(Vector3.ZERO, "FINAL: RETURN TO SPAWN", "RETURN TO SPAWN")
 
 
 func _brighten_spawn_sphere() -> void:
@@ -1009,9 +1022,9 @@ func _on_gate_passed(ship: BaseShip, gate: FPVGate) -> void:
 	if not is_instance_valid(expected_gate) or expected_gate != gate:
 		return
 	_local_route_index += 1
-	var flight_hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
-	if flight_hud != null:
-		flight_hud.show_gate_feedback(
+	var hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
+	if hud != null:
+		hud.show_gate_feedback(
 			"CHECKPOINT %d CLEARED" % _local_route_index,
 			Color(1.0, 0.82, 0.15)
 		)
@@ -1031,9 +1044,9 @@ func _physics_process(_delta: float) -> void:
 		if not is_instance_valid(target_gate):
 			_set_current_race_target()
 			return
-		var flight_hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
-		if flight_hud != null:
-			flight_hud.update_race_target_position(target_gate.global_position)
+		var hud: FlightHUD = get_node_or_null("FlightHUD") as FlightHUD
+		if hud != null:
+			hud.update_race_target_position(target_gate.global_position)
 		return
 
 	if (

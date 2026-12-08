@@ -4,7 +4,7 @@ extends Control
 ## Dark sci-fi main menu supporting Steam P2P and local ENet networking.
 
 enum MenuState { HOME, PLAY, SHIP_SELECT, SETTINGS }
-enum PendingLaunchAction { NONE, SOLO, HOST_STEAM, JOIN_LOBBY, JOIN_LOCAL }
+enum PendingLaunchAction { NONE, SOLO, HOST_STEAM, JOIN_LOBBY }
 enum GraphicsSetting { WINDOW_MODE, RESOLUTION, FPS_LIMIT }
 
 const GRAPHICS_WINDOW_MODE_LABELS: Array[String] = ["WINDOWED", "FULLSCREEN", "BORDERLESS"]
@@ -21,7 +21,6 @@ var _connected_joypads: Array[int] = []
 var _menu_state: MenuState = MenuState.HOME
 var _pending_launch_action: PendingLaunchAction = PendingLaunchAction.NONE
 var _pending_lobby_id: int = 0
-var _pending_local_ip: String = "127.0.0.1"
 var _preview_ship_index: int = 0
 var _ship_stats_tween: Tween = null
 var _displayed_stat_values: Array[float] = [0.0, 0.0, 0.0]
@@ -421,6 +420,9 @@ func _build_play_screen() -> void:
 	_move_control(host_local_button, setup_content)
 	host_local_button.show()
 	host_local_button.text = "SOLO / LOCAL LAUNCH"
+	var local_host_button: Button = _make_button("LOCAL HOST", Vector2(0.0, 46.0))
+	setup_content.add_child(local_host_button)
+	local_host_button.pressed.connect(_on_host_local_pressed)
 	_move_control(status_label, setup_content)
 	status_label.show()
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -712,6 +714,16 @@ func _on_solo_launch_pressed() -> void:
 	_begin_ship_selection(PendingLaunchAction.SOLO)
 
 
+func _on_host_local_pressed() -> void:
+	_clear_status()
+	status_label.text = "Starting local server..."
+	var err: Error = NetworkManager.host_local_game(7777)
+	if err == OK:
+		_load_arena()
+	else:
+		status_label.text = "Failed to host (Error: %d)" % err
+
+
 func _on_host_steam_pressed() -> void:
 	if not SteamManager or not SteamManager.is_steam_running:
 		status_label.text = "Steam is unavailable. Choose a local launch or LAN server."
@@ -735,20 +747,22 @@ func _on_join_local_pressed() -> void:
 	var server_ip: String = ip_input.text.strip_edges()
 	if server_ip.is_empty():
 		server_ip = "127.0.0.1"
-	_begin_ship_selection(PendingLaunchAction.JOIN_LOCAL, 0, server_ip)
+	_clear_status()
+	status_label.text = "Connecting to %s..." % server_ip
+	var err: Error = NetworkManager.join_local_game(server_ip, 7777)
+	if err != OK:
+		status_label.text = "Failed to join (Error: %d)" % err
 
 
 func _begin_ship_selection(
 	action: PendingLaunchAction,
-	lobby_id: int = 0,
-	server_ip: String = "127.0.0.1"
+	lobby_id: int = 0
 ) -> void:
 	if action == PendingLaunchAction.NONE:
 		push_error("MainMenu cannot begin ship selection without a launch action.")
 		return
 	_pending_launch_action = action
 	_pending_lobby_id = lobby_id
-	_pending_local_ip = server_ip
 	_preview_ship_index = clampi(
 		SettingsManager.selected_ship_index,
 		0,
@@ -768,7 +782,6 @@ func _on_ship_confirm_pressed() -> void:
 	SettingsManager.set_selected_ship_index(_preview_ship_index)
 	var launch_action: PendingLaunchAction = _pending_launch_action
 	var selected_lobby_id: int = _pending_lobby_id
-	var selected_server_ip: String = _pending_local_ip
 	_pending_launch_action = PendingLaunchAction.NONE
 	_pending_lobby_id = 0
 
@@ -788,13 +801,6 @@ func _on_ship_confirm_pressed() -> void:
 			status_label.text = "Connecting to Steam lobby..."
 			_show_state(MenuState.PLAY)
 			NetworkManager.join_steam_lobby(selected_lobby_id)
-		PendingLaunchAction.JOIN_LOCAL:
-			_clear_status()
-			status_label.text = "Connecting to %s..." % selected_server_ip
-			_show_state(MenuState.PLAY)
-			var err: Error = NetworkManager.join_local_game(selected_server_ip, 7777)
-			if err != OK:
-				status_label.text = "Failed to join (Error: %d)" % err
 		_:
 			push_error("MainMenu received an unsupported pending launch action.")
 

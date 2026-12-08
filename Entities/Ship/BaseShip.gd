@@ -122,6 +122,7 @@ func _ready() -> void:
 	add_to_group("base_ship")
 	add_to_group("missile_target")
 	add_to_group("missile_lock_source")
+	_set_combat_hitboxes_enabled(not is_dead)
 	_base_max_forward_speed = max_forward_speed
 	_base_forward_acceleration = forward_acceleration
 	_base_pitch_speed = pitch_speed
@@ -492,6 +493,8 @@ func set_race_respawn_destination(
 
 func _physics_process(delta: float) -> void:
 	_refresh_connected_joypads()
+	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
+		_set_combat_hitboxes_enabled(not is_dead)
 	if not is_dead and is_node_ready():
 		var vm: Node3D = _get_visual_model()
 		if not visible or (vm != null and not vm.visible):
@@ -920,6 +923,18 @@ func _handle_weapons(_delta: float) -> void:
 
 	_fire_timer = fire_cooldown
 
+	var active_variant: Node3D = _get_ship_variant(selected_ship_index)
+	var camera_mount_path: String = (
+		"ChaseCameraMount" if use_chase_camera else "CockpitCameraMount"
+	)
+	var camera_mount: Marker3D = (
+		active_variant.get_node_or_null(camera_mount_path) as Marker3D
+		if active_variant != null
+		else null
+	)
+	if camera_mount != null:
+		camera_3d.global_transform = camera_mount.global_transform
+
 	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var cam_transform: Transform3D = camera_3d.global_transform
 	var ray_origin: Vector3 = cam_transform.origin
@@ -933,7 +948,10 @@ func _handle_weapons(_delta: float) -> void:
 	query.collide_with_bodies = true
 
 	var barrier_entry: Vector3 = Vector3.INF
-	if not SpawnHub.is_inside_spawn_hub(global_position):
+	if (
+		_is_spawn_hub_protection_enabled()
+		and not SpawnHub.is_inside_spawn_hub(global_position)
+	):
 		if SpawnHub.is_inside_spawn_hub(ray_origin):
 			barrier_entry = ray_origin
 		else:
@@ -954,25 +972,36 @@ func _handle_weapons(_delta: float) -> void:
 	elif not result.is_empty():
 		hit_point = result.position as Vector3
 		var collider: Object = result.collider
-		if collider and collider.has_method("apply_damage"):
+		if collider is BaseShip:
+			var hit_ship: BaseShip = collider as BaseShip
+			if hit_ship != self:
+				var previous_hull: float = hit_ship.current_hull
+				var previous_shield: float = hit_ship.current_shield
+				hit_ship.apply_damage(laser_damage, owner_peer_id, hit_point)
+				hit_success = (
+					hit_ship.current_hull < previous_hull
+					or hit_ship.current_shield < previous_shield
+				)
+		elif collider != null and collider.has_method("apply_damage"):
 			hit_success = true
 			collider.apply_damage(laser_damage, owner_peer_id, hit_point)
-			if multiplayer.has_multiplayer_peer():
-				_notify_hit_success.rpc_id(owner_peer_id)
-			else:
-				weapon_fired.emit(hit_point, true)
 
 	var left_origin: Vector3 = left_muzzle.global_transform.origin if left_muzzle else global_transform.origin
 	var right_origin: Vector3 = right_muzzle.global_transform.origin if right_muzzle else global_transform.origin
 	if multiplayer.has_multiplayer_peer():
 		_spawn_tracer.rpc(left_origin, hit_point)
 		_spawn_tracer.rpc(right_origin, hit_point)
+		if hit_success:
+			if owner_peer_id == 1:
+				weapon_fired.emit(hit_point, true)
+			else:
+				_notify_hit_success.rpc_id(owner_peer_id, hit_point)
+		else:
+			weapon_fired.emit(hit_point, false)
 	else:
 		_spawn_tracer(left_origin, hit_point)
 		_spawn_tracer(right_origin, hit_point)
-
-	if not hit_success or multiplayer.has_multiplayer_peer():
-		weapon_fired.emit(hit_point, false)
+		weapon_fired.emit(hit_point, hit_success)
 
 
 func set_missile_mode(enabled: bool) -> void:
@@ -990,7 +1019,7 @@ func set_missile_mode(enabled: bool) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _sync_missile_mode(enabled: bool) -> void:
-	if not multiplayer.is_server():
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		return
 	var sender_id: int = multiplayer.get_remote_sender_id()
 	if sender_id != owner_peer_id:
@@ -1059,7 +1088,7 @@ func _is_valid_missile_target(target_node: Node3D) -> bool:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _request_homing_missile_launch(target_path: NodePath) -> void:
-	if not multiplayer.is_server():
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		return
 	var sender_id: int = multiplayer.get_remote_sender_id()
 	if sender_id != owner_peer_id:
@@ -1283,8 +1312,8 @@ func apply_replicated_state(
 
 
 @rpc("authority", "call_local", "reliable")
-func _notify_hit_success() -> void:
-	weapon_fired.emit(global_transform.origin, true)
+func _notify_hit_success(hit_point: Vector3) -> void:
+	weapon_fired.emit(hit_point, true)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -1317,7 +1346,13 @@ func _spawn_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
 
 
 func apply_damage(amount: float, attacker_peer_id: int = 0, hit_pos: Vector3 = Vector3.INF) -> void:
-	if is_dead or SpawnHub.is_inside_spawn_hub(global_position):
+	if (
+		is_dead
+		or (
+			_is_spawn_hub_protection_enabled()
+			and SpawnHub.is_inside_spawn_hub(global_position)
+		)
+	):
 		return
 
 	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
@@ -1392,7 +1427,7 @@ func repair_hull(amount: float) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _request_test_damage(amount: float) -> void:
-	if not multiplayer.is_server():
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		return
 	var sender_id: int = multiplayer.get_remote_sender_id()
 	if multiplayer.has_multiplayer_peer() and owner_peer_id != sender_id:
@@ -1408,7 +1443,11 @@ func _emit_health_changed_and_sync() -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _sync_gate_health(hull: float, shield: float) -> void:
-	if multiplayer.is_server() or multiplayer.get_remote_sender_id() != 1:
+	if (
+		not multiplayer.has_multiplayer_peer()
+		or multiplayer.is_server()
+		or multiplayer.get_remote_sender_id() != 1
+	):
 		return
 	current_hull = clampf(hull, 0.0, max_hull)
 	current_shield = clampf(shield, 0.0, max_shield)
@@ -1858,10 +1897,19 @@ func _set_ship_visibility(visible_state: bool) -> void:
 	if engine_trail and visible_state:
 		engine_trail.restart()
 	_apply_visual_visibility(visible_state)
-	for child in get_children():
+	_set_combat_hitboxes_enabled(visible_state)
+
+
+func _set_combat_hitboxes_enabled(enabled: bool) -> void:
+	collision_layer = 2
+	for child: Node in get_children():
 		if child is CollisionShape3D:
 			var shape_node: CollisionShape3D = child as CollisionShape3D
-			shape_node.disabled = not visible_state
+			shape_node.disabled = not enabled
+
+
+func _is_spawn_hub_protection_enabled() -> bool:
+	return SettingsManager.selected_game_mode != SettingsManager.GameMode.TEST_ENVIRONMENT
 
 
 func _publish_respawn_countdown(seconds_remaining: float) -> void:
@@ -1990,7 +2038,10 @@ func _enforce_active_variant_visibility() -> void:
 			active_variant = variant
 			_restore_variant_render_visibility(variant)
 
-	var is_remote: bool = owner_peer_id != multiplayer.get_unique_id() or not _is_local_player
+	var is_remote: bool = (
+		(multiplayer.has_multiplayer_peer() and owner_peer_id != multiplayer.get_unique_id())
+		or not _is_local_player
+	)
 	if is_remote and active_variant != null:
 		_force_remote_variant_mesh_visibility(active_variant)
 		if not _has_logged_remote_ship_vis and is_inside_tree():
