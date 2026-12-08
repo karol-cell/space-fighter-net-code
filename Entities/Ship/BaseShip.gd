@@ -65,6 +65,7 @@ var _base_pitch_speed: float = 1.8
 var _base_yaw_speed: float = 1.5
 var _base_roll_speed: float = 2.2
 var selected_ship_index: int = -1
+var _has_logged_remote_ship_vis: bool = false
 
 var left_muzzle: Marker3D = null
 var right_muzzle: Marker3D = null
@@ -118,7 +119,37 @@ func _ready() -> void:
 	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 
+func _is_remote_ship() -> bool:
+	return multiplayer.has_multiplayer_peer() and owner_peer_id != multiplayer.get_unique_id()
+
+
+func _get_visual_model() -> Node3D:
+	if visual_model != null and is_instance_valid(visual_model):
+		return visual_model
+	visual_model = get_node_or_null("VisualModel") as Node3D
+	return visual_model
+
+
+func _get_ship_variant(variant_index: int) -> Node3D:
+	var clamped_variant: int = clampi(variant_index, 0, 2)
+	var variant_name: String = "ShipVariant%d" % clamped_variant
+	var vm: Node3D = _get_visual_model()
+	if vm != null:
+		var direct_variant: Node3D = vm.get_node_or_null(variant_name) as Node3D
+		if direct_variant != null:
+			return direct_variant
+		var nested_variant: Node3D = vm.find_child(variant_name, true, false) as Node3D
+		if nested_variant != null:
+			return nested_variant
+	var root_variant: Node3D = get_node_or_null("VisualModel/%s" % variant_name) as Node3D
+	if root_variant != null:
+		return root_variant
+	return find_child(variant_name, true, false) as Node3D
+
+
 func _configure_remote_ship_presentation() -> void:
+	if not is_node_ready():
+		return
 	if _is_local_player:
 		return
 
@@ -135,7 +166,7 @@ func set_selected_ship_index(index: int) -> void:
 
 @rpc("any_peer", "call_local", "reliable")
 func sync_ship_selection(index: int) -> void:
-	_apply_ship_variant(index)
+	set_selected_ship_index(index)
 
 
 func _apply_ship_variant(index: int) -> void:
@@ -156,16 +187,14 @@ func _apply_ship_variant(index: int) -> void:
 
 	var active_variant: Node3D = null
 	for variant_index: int in range(3):
-		var variant: Node3D = get_node_or_null(
-			"VisualModel/ShipVariant%d" % variant_index
-		) as Node3D
+		var variant: Node3D = _get_ship_variant(variant_index)
 		if variant == null:
 			push_error("Missing ship variant container: ShipVariant%d" % variant_index)
 			return
-		variant.visible = variant_index == selected_ship_index
 		if variant_index == selected_ship_index:
 			active_variant = variant
-			_restore_variant_render_visibility(variant)
+
+	_apply_visual_visibility(not is_dead)
 
 	if active_variant == null:
 		return
@@ -398,6 +427,8 @@ func set_as_local_player(is_local: bool) -> void:
 	_update_camera_mode()
 	if not _is_local_player:
 		_configure_remote_ship_presentation()
+	elif is_node_ready():
+		_apply_visual_visibility(not is_dead)
 
 
 func _physics_process(delta: float) -> void:
@@ -439,6 +470,8 @@ func _physics_process(delta: float) -> void:
 func _replicate_authoritative_state() -> void:
 	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		return
+	if _is_remote_ship() and not is_dead:
+		_configure_remote_ship_presentation()
 	NetworkManager.replicate_ship_state(
 		self,
 		global_transform,
@@ -695,8 +728,9 @@ func apply_replicated_state(
 			_set_ship_visibility(not p_is_dead)
 		else:
 			_apply_visual_visibility(not p_is_dead)
-		if not _is_local_player:
-			_configure_remote_ship_presentation()
+		if not _is_local_player and is_node_ready():
+			cockpit_camera_3d.current = false
+			chase_camera_3d.current = false
 		var took_hull_dmg: bool = p_hull < _prev_replicated_hull - 0.01
 		var took_shield_dmg: bool = p_shield < _prev_replicated_shield - 0.01
 		_prev_replicated_hull = p_hull
@@ -1290,18 +1324,82 @@ func _set_ship_visibility(visible_state: bool) -> void:
 
 
 func _apply_visual_visibility(visible_state: bool) -> void:
-	if visual_model == null:
+	var vm: Node3D = _get_visual_model()
+	if vm == null:
 		return
-	visual_model.visible = visible_state
+
+	if not visible_state:
+		vm.visible = false
+		for variant_index: int in range(3):
+			var variant: Node3D = _get_ship_variant(variant_index)
+			if variant != null:
+				variant.visible = false
+		return
+
+	# Living ship: force BaseShip and VisualModel visible
+	visible = true
+	vm.visible = true
+
+	var clamped_index: int = clampi(selected_ship_index, 0, 2)
+	var active_variant: Node3D = null
+
 	for variant_index: int in range(3):
-		var variant: Node3D = visual_model.get_node_or_null(
-			"ShipVariant%d" % variant_index
-		) as Node3D
-		if variant:
-			var should_be_visible: bool = visible_state and variant_index == selected_ship_index
-			variant.visible = should_be_visible
-			if should_be_visible:
-				_restore_variant_render_visibility(variant)
+		var variant: Node3D = _get_ship_variant(variant_index)
+		if variant == null:
+			continue
+		if variant_index == clamped_index:
+			variant.visible = true
+			if variant.scale.is_zero_approx() or not variant.scale.is_finite():
+				variant.scale = Vector3.ONE
+			active_variant = variant
+			_restore_variant_render_visibility(variant)
+		else:
+			variant.visible = false
+
+	# For remote ships, ensure all child meshes and Node3Ds are visible on layers = 1
+	var is_remote: bool = _is_remote_ship() or (not _is_local_player and multiplayer.has_multiplayer_peer())
+	if is_remote and active_variant != null:
+		_force_remote_variant_mesh_visibility(active_variant)
+		if not _has_logged_remote_ship_vis and is_inside_tree():
+			_has_logged_remote_ship_vis = true
+			var mesh_count: int = _count_visible_meshes(active_variant)
+			print(
+				"[ShipVis] ship=%s selected=%d variant=%s visible=%s visible_meshes=%d"
+				% [name, clamped_index, active_variant.get_path(), str(active_variant.visible), mesh_count]
+			)
+
+
+func _force_remote_variant_mesh_visibility(node: Node) -> void:
+	if node is Node3D:
+		var node_3d: Node3D = node as Node3D
+		node_3d.visible = true
+		if node_3d.scale.is_zero_approx() or not node_3d.scale.is_finite():
+			node_3d.scale = Vector3.ONE
+	if node is VisualInstance3D:
+		var visual_instance: VisualInstance3D = node as VisualInstance3D
+		visual_instance.layers = 1
+	if node is GeometryInstance3D:
+		var geometry_instance: GeometryInstance3D = node as GeometryInstance3D
+		geometry_instance.ignore_occlusion_culling = true
+		geometry_instance.extra_cull_margin = 4.0
+	if node is MeshInstance3D:
+		var mesh_instance: MeshInstance3D = node as MeshInstance3D
+		mesh_instance.visible = true
+		mesh_instance.layers = 1
+		_ensure_mesh_readability(mesh_instance)
+	for child: Node in node.get_children():
+		_force_remote_variant_mesh_visibility(child)
+
+
+func _count_visible_meshes(node: Node) -> int:
+	var count: int = 0
+	if node is MeshInstance3D:
+		var mesh_inst: MeshInstance3D = node as MeshInstance3D
+		if mesh_inst.visible:
+			count += 1
+	for child: Node in node.get_children():
+		count += _count_visible_meshes(child)
+	return count
 
 
 func _restore_variant_render_visibility(node: Node) -> void:
