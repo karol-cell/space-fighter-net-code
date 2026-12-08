@@ -2,7 +2,7 @@ class_name FlightHUD
 extends CanvasLayer
 
 ## Minimalist sci-fi flight HUD displaying crosshair, hitmarker, shield/hull bars,
-## speed, boost status, and top-right K/D scoreboard.
+## speed, boost status, gate feedback, and top-right K/D scoreboard.
 
 const LOCK_SQUARE_SIZE: float = 240.0
 const LOCK_CORNER_ARM_LENGTH: float = 24.0
@@ -69,12 +69,28 @@ func _ready() -> void:
 	_on_scores_updated(NetworkManager.player_scores)
 	_update_fps_counter()
 
-	if target_ship:
+	if (
+		target_ship != null
+		and (
+			not multiplayer.has_multiplayer_peer()
+			or target_ship.owner_peer_id == multiplayer.get_unique_id()
+		)
+	):
 		set_target_ship(target_ship)
 	else:
+		target_ship = null
 		var root: Node = get_tree().current_scene
 		if root:
-			var found_ship: BaseShip = root.get_node_or_null("BaseShip") as BaseShip
+			var local_peer_id: int = (
+				multiplayer.get_unique_id()
+				if multiplayer.has_multiplayer_peer()
+				else 1
+			)
+			var found_ship: BaseShip = root.find_child(
+				"Ship_%d" % local_peer_id,
+				true,
+				false
+			) as BaseShip
 			if found_ship:
 				set_target_ship(found_ship)
 
@@ -82,7 +98,7 @@ func _ready() -> void:
 func _set_mouse_filter_recursive(node: Node) -> void:
 	if node is Control:
 		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for child in node.get_children():
+	for child: Node in node.get_children():
 		_set_mouse_filter_recursive(child)
 
 
@@ -91,6 +107,12 @@ func set_as_local_player(ship: BaseShip) -> void:
 
 
 func set_target_ship(ship: BaseShip) -> void:
+	if (
+		ship != null
+		and multiplayer.has_multiplayer_peer()
+		and ship.owner_peer_id != multiplayer.get_unique_id()
+	):
+		return
 	if target_ship and target_ship.health_changed.is_connected(_on_health_changed):
 		target_ship.health_changed.disconnect(_on_health_changed)
 	if target_ship and target_ship.weapon_fired.is_connected(_on_weapon_fired):
@@ -108,13 +130,20 @@ func set_target_ship(ship: BaseShip) -> void:
 
 	target_ship = ship
 	if target_ship:
-		target_ship.health_changed.connect(_on_health_changed)
-		target_ship.weapon_fired.connect(_on_weapon_fired)
-		target_ship.damage_taken.connect(_on_damage_taken)
-		target_ship.flares_changed.connect(_on_flares_changed)
-		target_ship.respawn_countdown_changed.connect(
+		if not target_ship.health_changed.is_connected(_on_health_changed):
+			target_ship.health_changed.connect(_on_health_changed)
+		if not target_ship.weapon_fired.is_connected(_on_weapon_fired):
+			target_ship.weapon_fired.connect(_on_weapon_fired)
+		if not target_ship.damage_taken.is_connected(_on_damage_taken):
+			target_ship.damage_taken.connect(_on_damage_taken)
+		if not target_ship.flares_changed.is_connected(_on_flares_changed):
+			target_ship.flares_changed.connect(_on_flares_changed)
+		if not target_ship.respawn_countdown_changed.is_connected(
 			_on_respawn_countdown_changed
-		)
+		):
+			target_ship.respawn_countdown_changed.connect(
+				_on_respawn_countdown_changed
+			)
 		_on_health_changed(
 			target_ship.current_hull,
 			target_ship.max_hull,
@@ -793,10 +822,11 @@ func _on_scores_updated(scores: Dictionary) -> void:
 		return
 
 	var text: String = "=== DEATHMATCH ==="
-	for peer_id in scores:
-		var stats: Dictionary = scores[peer_id]
-		var k: int = stats.get("kills", 0)
-		var d: int = stats.get("deaths", 0)
+	for peer_id_value: Variant in scores:
+		var peer_id: int = int(peer_id_value)
+		var stats: Dictionary = scores[peer_id_value] as Dictionary
+		var k: int = int(stats.get("kills", 0))
+		var d: int = int(stats.get("deaths", 0))
 		var player_name: String = NetworkManager.get_player_name(peer_id)
 		var label: String = "%s (%d)" % [player_name, peer_id]
 		if multiplayer.has_multiplayer_peer() and peer_id == multiplayer.get_unique_id():

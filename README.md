@@ -7,9 +7,9 @@ A 3D first-person space combat multiplayer prototype built in **Godot 4.7** (**F
 - **Networking:** Dual-Transport Listen Server model:
   - **SteamWORKS (GodotSteam):** Public P2P lobbies, Steam invites, and nicknames for internet play.
   - **Local ENet:** Direct IP (port `7777`) for LAN, Radmin VPN, or local single-PC multi-instance testing.
-- **Game Mode:** Free-for-All Deathmatch.
-- **Arena selection:** Hosting locally or through Steam opens a mode selector. **TEST ENVIRONMENT** builds separated gate, moon-maneuvering, and target-practice zones; **RACE** generates a spherical arena with a spawn sphere, normalized moons, power-up gates, and checkpoints.
+- **Game modes:** Hosting locally or through Steam opens a mode selector. **TEST ENVIRONMENT** provides Deathmatch-style combat, separated gate and moon-maneuvering zones, and target practice; **RACE** generates a spherical arena with a spawn sphere, normalized moons, power-up gates, and checkpoints.
 - **Ship selection:** Choose among three imported ship models in the main menu; the selection is saved in `user://settings.cfg` and synced to peers when the arena ship is initialized. Camera, thruster effects, and lasers use per-ship `Marker3D` mounts.
+- **Per-player ships:** Each connected peer gets a separate ship. The server owns ship physics; only the local controller for a ship's `owner_peer_id` can submit its input. Reliable ship snapshots support arena-ready handshakes and late joins.
 - **FPV course gates:** White `PATH` gates mark the route, blue `SHIELD` gates restore shields, red `HEALTH` gates repair hull, green `FLARES` gates instantly recharge countermeasures, and purple `CUSTOM` gates provide an extensible color option.
 
 ---

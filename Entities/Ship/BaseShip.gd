@@ -91,7 +91,8 @@ var _base_forward_acceleration: float = 35.0
 var _base_pitch_speed: float = 1.8
 var _base_yaw_speed: float = 1.5
 var _base_roll_speed: float = 2.2
-var selected_ship_index: int = 0
+var selected_ship_index: int = -1
+var _has_logged_remote_ship_vis: bool = false
 
 var left_muzzle: Marker3D = null
 var right_muzzle: Marker3D = null
@@ -115,6 +116,9 @@ func _ready() -> void:
 	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
 		Input.joy_connection_changed.connect(_on_joy_connection_changed)
 	_refresh_connected_joypads()
+	if not _is_arena_player_ship():
+		owner_peer_id = 0
+		_is_local_player = false
 	add_to_group("base_ship")
 	add_to_group("missile_target")
 	add_to_group("missile_lock_source")
@@ -124,7 +128,20 @@ func _ready() -> void:
 	_base_yaw_speed = yaw_speed
 	_base_roll_speed = roll_speed
 	_spawn_transform = global_transform
-	_apply_ship_variant(SettingsManager.selected_ship_index)
+	if selected_ship_index < 0:
+		selected_ship_index = clampi(SettingsManager.selected_ship_index, 0, 2)
+	_apply_ship_variant(selected_ship_index)
+	_configure_remote_ship_presentation()
+
+	if (
+		multiplayer.has_multiplayer_peer()
+		and get_parent() != null
+		and get_parent().name == "Ships"
+	):
+		print(
+			"[SteamNet] Spawned ship=%s authority=%d local_peer=%d"
+			% [name, get_multiplayer_authority(), multiplayer.get_unique_id()]
+		)
 
 	if shield_bubble:
 		var base_shield_mat: Material = shield_bubble.get_active_material(0)
@@ -137,13 +154,61 @@ func _ready() -> void:
 	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 
+func _is_arena_player_ship() -> bool:
+	return get_parent() != null and get_parent().name == "Ships" and owner_peer_id > 0
+
+
+func _is_remote_ship() -> bool:
+	return multiplayer.has_multiplayer_peer() and owner_peer_id != multiplayer.get_unique_id()
+
+
+func _get_visual_model() -> Node3D:
+	if visual_model != null and is_instance_valid(visual_model):
+		return visual_model
+	visual_model = get_node_or_null("VisualModel") as Node3D
+	return visual_model
+
+
+func _get_ship_variant(variant_index: int) -> Node3D:
+	var clamped_variant: int = clampi(variant_index, 0, 2)
+	var variant_name: String = "ShipVariant%d" % clamped_variant
+	var vm: Node3D = _get_visual_model()
+	if vm != null:
+		var direct_variant: Node3D = vm.get_node_or_null(variant_name) as Node3D
+		if direct_variant != null:
+			return direct_variant
+		var nested_variant: Node3D = vm.find_child(variant_name, true, false) as Node3D
+		if nested_variant != null:
+			return nested_variant
+	var root_variant: Node3D = get_node_or_null("VisualModel/%s" % variant_name) as Node3D
+	if root_variant != null:
+		return root_variant
+	return find_child(variant_name, true, false) as Node3D
+
+
+func _configure_remote_ship_presentation() -> void:
+	if not is_node_ready():
+		return
+	if _is_local_player:
+		return
+
+	cockpit_camera_3d.current = false
+	chase_camera_3d.current = false
+	_apply_visual_visibility(not is_dead)
+
+
 func set_selected_ship_index(index: int) -> void:
-	_apply_ship_variant(index)
+	var prev_idx: int = selected_ship_index
+	selected_ship_index = clampi(index, 0, 2)
+	if prev_idx != selected_ship_index:
+		_has_logged_remote_ship_vis = false
+	if is_node_ready() and (prev_idx != selected_ship_index or left_muzzle == null):
+		_apply_ship_variant(selected_ship_index)
 
 
 @rpc("any_peer", "call_local", "reliable")
 func sync_ship_selection(index: int) -> void:
-	_apply_ship_variant(index)
+	set_selected_ship_index(index)
 
 
 func _apply_ship_variant(index: int) -> void:
@@ -166,15 +231,14 @@ func _apply_ship_variant(index: int) -> void:
 
 	var active_variant: Node3D = null
 	for variant_index: int in range(3):
-		var variant: Node3D = get_node_or_null(
-			"VisualModel/ShipVariant%d" % variant_index
-		) as Node3D
+		var variant: Node3D = _get_ship_variant(variant_index)
 		if variant == null:
 			push_error("Missing ship variant container: ShipVariant%d" % variant_index)
 			return
-		variant.visible = variant_index == selected_ship_index
 		if variant_index == selected_ship_index:
 			active_variant = variant
+
+	_apply_visual_visibility(not is_dead)
 
 	if active_variant == null:
 		return
@@ -200,6 +264,7 @@ func _apply_ship_variant(index: int) -> void:
 		push_error("ShipVariant%d is missing a required Marker3D mount." % selected_ship_index)
 		return
 
+	_configure_remote_ship_presentation()
 	cockpit_camera_3d.global_transform = camera_mount.global_transform
 	chase_camera_3d.global_transform = chase_mount.global_transform
 	_update_camera_mode()
@@ -329,7 +394,7 @@ func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) 
 
 
 func _add_engine_nacelle(
-	nacelle_position: Vector3,
+	nacelle_pos: Vector3,
 	side: float,
 	hull_mat: StandardMaterial3D,
 	dark_mat: StandardMaterial3D
@@ -345,7 +410,7 @@ func _add_engine_nacelle(
 	nacelle.mesh = nacelle_mesh
 	nacelle.material_override = hull_mat
 	nacelle.transform = Transform3D.IDENTITY
-	nacelle.position = nacelle_position
+	nacelle.position = nacelle_pos
 	nacelle.rotation_degrees.x = 90.0
 	visual_model.add_child(nacelle)
 
@@ -359,7 +424,7 @@ func _add_engine_nacelle(
 	nozzle_mesh.rings = 24
 	nozzle.mesh = nozzle_mesh
 	nozzle.material_override = dark_mat
-	nozzle.position = nacelle_position + Vector3(0.0, 0.0, 1.0)
+	nozzle.position = nacelle_pos + Vector3(0.0, 0.0, 1.0)
 	nozzle.rotation_degrees.x = 90.0
 	visual_model.add_child(nozzle)
 
@@ -403,8 +468,16 @@ func _add_navigation_lights() -> void:
 
 
 func set_as_local_player(is_local: bool) -> void:
-	_is_local_player = is_local
+	var has_local_ownership: bool = (
+		not multiplayer.has_multiplayer_peer()
+		or owner_peer_id == multiplayer.get_unique_id()
+	)
+	_is_local_player = is_local and has_local_ownership
 	_update_camera_mode()
+	if not _is_local_player:
+		_configure_remote_ship_presentation()
+	elif is_node_ready():
+		_apply_visual_visibility(not is_dead)
 
 
 func set_race_respawn_destination(
@@ -419,7 +492,18 @@ func set_race_respawn_destination(
 
 func _physics_process(delta: float) -> void:
 	_refresh_connected_joypads()
+	if not is_dead and is_node_ready():
+		var vm: Node3D = _get_visual_model()
+		if not visible or (vm != null and not vm.visible):
+			_enforce_active_variant_visibility()
+
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		_update_engine_vfx(delta)
+		_update_damage_vfx()
+		return
+
 	if is_dead:
+		_replicate_authoritative_state()
 		_update_engine_vfx(delta)
 		_update_damage_vfx()
 		return
@@ -435,23 +519,7 @@ func _physics_process(delta: float) -> void:
 			move_and_slide()
 			if multiplayer.is_server():
 				_check_collisions(delta, pre_slide_velocity)
-			var lock_target_path: NodePath = (
-				missile_lock_target.get_path()
-				if is_instance_valid(missile_lock_target)
-				else NodePath("")
-			)
-			_replicate_state.rpc(
-				global_transform,
-				velocity,
-				current_hull,
-				current_shield,
-				is_missile_mode,
-				lock_target_path,
-				missile_lock_progress,
-				flares_ready,
-				flare_cooldown_remaining,
-				flares_active
-			)
+				_replicate_authoritative_state()
 	else:
 		_update_timers(delta)
 		_update_missile_lock(delta)
@@ -472,6 +540,36 @@ func _on_joy_connection_changed(_device_id: int, _connected: bool) -> void:
 
 func _refresh_connected_joypads() -> void:
 	connected_joypads = Input.get_connected_joypads()
+
+
+func _replicate_authoritative_state() -> void:
+	if not _is_arena_player_ship():
+		return
+	if not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	if _is_remote_ship() and not is_dead:
+		_configure_remote_ship_presentation()
+	NetworkManager.replicate_ship_state(
+		self,
+		global_transform,
+		velocity,
+		current_hull,
+		current_shield,
+		is_dead
+	)
+	for peer_id_value: Variant in NetworkManager.active_arena_peers.keys():
+		var peer_id: int = int(peer_id_value)
+		if peer_id == 1:
+			continue
+		_replicate_combat_state.rpc_id(
+			peer_id,
+			is_missile_mode,
+			missile_lock_target.get_path() if is_instance_valid(missile_lock_target) else NodePath(""),
+			missile_lock_progress,
+			flares_ready,
+			flare_cooldown_remaining,
+			flares_active
+		)
 
 
 func _update_damage_vfx() -> void:
@@ -575,12 +673,42 @@ func _sync_input(
 	p_fire: bool,
 	p_missile_mode: bool
 ) -> void:
+	if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		var sender_id: int = multiplayer.get_remote_sender_id()
+		if sender_id != 0 and sender_id != owner_peer_id:
+			return
 	throttle_input = clampf(p_throttle, -1.0, 1.0)
 	strafe_input = p_strafe.limit_length(1.0)
 	rotation_input = p_rotation.clamp(Vector3.ONE * -1.0, Vector3.ONE)
 	is_boosting = p_boosting
 	fire_primary_input = p_fire
 	is_missile_mode = p_missile_mode
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _replicate_combat_state(
+	p_missile_mode: bool,
+	p_lock_target_path: NodePath,
+	p_lock_progress: float,
+	p_flares_ready: bool,
+	p_flare_cooldown_remaining: float,
+	p_flares_active: bool
+) -> void:
+	if is_multiplayer_authority():
+		return
+	is_missile_mode = p_missile_mode
+	missile_lock_target = (
+		get_node_or_null(p_lock_target_path) as Node3D
+		if not p_lock_target_path.is_empty()
+		else null
+	)
+	missile_lock_progress = clampf(p_lock_progress, 0.0, MISSILE_LOCK_TIME)
+	var flare_readiness_changed: bool = flares_ready != p_flares_ready
+	flares_ready = p_flares_ready
+	flare_cooldown_remaining = maxf(0.0, p_flare_cooldown_remaining)
+	flares_active = p_flares_active
+	if flare_readiness_changed:
+		flares_changed.emit(flares_ready, flare_cooldown_remaining)
 
 func _update_timers(delta: float) -> void:
 	if slowdown_timer > 0.0:
@@ -848,10 +976,26 @@ func _handle_weapons(_delta: float) -> void:
 
 
 func set_missile_mode(enabled: bool) -> void:
+	if (
+		multiplayer.has_multiplayer_peer()
+		and not multiplayer.is_server()
+		and _is_local_player
+	):
+		_sync_missile_mode.rpc_id(1, enabled)
 	is_missile_mode = enabled
 	if not enabled:
 		missile_lock_target = null
 		missile_lock_progress = 0.0
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _sync_missile_mode(enabled: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id != owner_peer_id:
+		return
+	set_missile_mode(enabled)
 
 
 func break_lock_on_target(target_node: Node3D) -> void:
@@ -1100,42 +1244,37 @@ func _sync_flare_state(
 
 
 
-@rpc("authority", "call_remote", "unreliable")
-func _replicate_state(
+func apply_replicated_state(
 	p_transform: Transform3D,
 	p_velocity: Vector3,
 	p_hull: float,
 	p_shield: float,
-	p_missile_mode: bool,
-	p_lock_target_path: NodePath,
-	p_lock_progress: float,
-	p_flares_ready: bool,
-	p_flare_cooldown_remaining: float,
-	p_flares_active: bool
+	p_is_dead: bool
 ) -> void:
 	if not is_multiplayer_authority():
-		global_transform = p_transform
+		var safe_transform: Transform3D = p_transform.orthonormalized()
+		if absf(p_transform.basis.determinant()) < 0.000001:
+			safe_transform.basis = global_transform.basis.orthonormalized()
+		global_transform = safe_transform
 		velocity = p_velocity
-		is_missile_mode = p_missile_mode
-		missile_lock_target = (
-			get_node_or_null(p_lock_target_path) as Node3D
-			if not p_lock_target_path.is_empty()
-			else null
-		)
-		missile_lock_progress = clampf(p_lock_progress, 0.0, MISSILE_LOCK_TIME)
-		var flare_readiness_changed: bool = flares_ready != p_flares_ready
-		flares_ready = p_flares_ready
-		flare_cooldown_remaining = maxf(0.0, p_flare_cooldown_remaining)
-		flares_active = p_flares_active
-		if flare_readiness_changed:
-			flares_changed.emit(flares_ready, flare_cooldown_remaining)
+		var was_dead: bool = is_dead
+		is_dead = p_is_dead
+		if was_dead != p_is_dead:
+			_set_ship_visibility(not p_is_dead)
+		else:
+			_apply_visual_visibility(not p_is_dead)
+		if not _is_local_player and is_node_ready():
+			cockpit_camera_3d.current = false
+			chase_camera_3d.current = false
 		var took_hull_dmg: bool = p_hull < _prev_replicated_hull - 0.01
 		var took_shield_dmg: bool = p_shield < _prev_replicated_shield - 0.01
 		_prev_replicated_hull = p_hull
 		_prev_replicated_shield = p_shield
-		if not is_equal_approx(current_hull, p_hull) or not is_equal_approx(current_shield, p_shield):
-			current_hull = p_hull
-			current_shield = p_shield
+		var clamped_hull: float = clampf(p_hull, 0.0, max_hull)
+		var clamped_shield: float = clampf(p_shield, 0.0, max_shield)
+		if not is_equal_approx(current_hull, clamped_hull) or not is_equal_approx(current_shield, clamped_shield):
+			current_hull = clamped_hull
+			current_shield = clamped_shield
 			health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 		if (took_hull_dmg or took_shield_dmg) and (Time.get_ticks_msec() - _last_hit_effect_time_ms) > 60:
 			damage_taken.emit(took_shield_dmg, took_hull_dmg)
@@ -1718,8 +1857,7 @@ func _set_ship_visibility(visible_state: bool) -> void:
 			damage_sparks.restart()
 	if engine_trail and visible_state:
 		engine_trail.restart()
-	if visual_model:
-		visual_model.visible = visible_state
+	_apply_visual_visibility(visible_state)
 	for child in get_children():
 		if child is CollisionShape3D:
 			var shape_node: CollisionShape3D = child as CollisionShape3D
@@ -1813,11 +1951,138 @@ func _choose_open_respawn_transform() -> Transform3D:
 	return _respawn_spawn_transforms[selected_index]
 
 
+func _apply_visual_visibility(visible_state: bool) -> void:
+	var vm: Node3D = _get_visual_model()
+	if vm == null:
+		return
+
+	if not visible_state:
+		vm.visible = false
+		for variant_index: int in range(3):
+			var variant: Node3D = _get_ship_variant(variant_index)
+			if variant != null:
+				variant.visible = false
+		return
+
+	_enforce_active_variant_visibility()
+
+
+func _enforce_active_variant_visibility() -> void:
+	var vm: Node3D = _get_visual_model()
+	if vm == null:
+		return
+
+	visible = true
+	vm.visible = true
+
+	var idx: int = clampi(selected_ship_index, 0, 2)
+	var active_variant: Node3D = null
+
+	for i: int in range(3):
+		var variant: Node3D = _get_ship_variant(i)
+		if variant == null:
+			continue
+		var is_active: bool = (i == idx)
+		variant.visible = is_active
+		if is_active:
+			if variant.scale.is_zero_approx() or not variant.scale.is_finite():
+				variant.scale = Vector3.ONE
+			active_variant = variant
+			_restore_variant_render_visibility(variant)
+
+	var is_remote: bool = owner_peer_id != multiplayer.get_unique_id() or not _is_local_player
+	if is_remote and active_variant != null:
+		_force_remote_variant_mesh_visibility(active_variant)
+		if not _has_logged_remote_ship_vis and is_inside_tree():
+			_has_logged_remote_ship_vis = true
+			var mesh_count: int = _count_visible_meshes(active_variant)
+			print(
+				"[ShipVis] ship=%s selected=%d variant=%s visible=%s visible_meshes=%d"
+				% [name, idx, active_variant.get_path(), str(active_variant.visible), mesh_count]
+			)
+
+
+func _force_remote_variant_mesh_visibility(node: Node) -> void:
+	if node is Node3D:
+		var node_3d: Node3D = node as Node3D
+		node_3d.visible = true
+		if node_3d.scale.is_zero_approx() or not node_3d.scale.is_finite():
+			node_3d.scale = Vector3.ONE
+	if node is VisualInstance3D:
+		var visual_instance: VisualInstance3D = node as VisualInstance3D
+		visual_instance.layers = 1
+	if node is GeometryInstance3D:
+		var geometry_instance: GeometryInstance3D = node as GeometryInstance3D
+		geometry_instance.ignore_occlusion_culling = true
+		geometry_instance.extra_cull_margin = 4.0
+	if node is MeshInstance3D:
+		var mesh_instance: MeshInstance3D = node as MeshInstance3D
+		mesh_instance.visible = true
+		mesh_instance.layers = 1
+		_ensure_mesh_readability(mesh_instance)
+	for child: Node in node.get_children():
+		_force_remote_variant_mesh_visibility(child)
+
+
+func _count_visible_meshes(node: Node) -> int:
+	var count: int = 0
+	if node is MeshInstance3D:
+		var mesh_inst: MeshInstance3D = node as MeshInstance3D
+		if mesh_inst.visible:
+			count += 1
+	for child: Node in node.get_children():
+		count += _count_visible_meshes(child)
+	return count
+
+
+func _restore_variant_render_visibility(node: Node) -> void:
+	if node is Node3D:
+		var visual_node: Node3D = node as Node3D
+		if not visual_node.visible:
+			visual_node.visible = true
+	if node is VisualInstance3D:
+		var visual_instance: VisualInstance3D = node as VisualInstance3D
+		visual_instance.layers = 1
+	if node is GeometryInstance3D:
+		var geometry_instance: GeometryInstance3D = node as GeometryInstance3D
+		geometry_instance.ignore_occlusion_culling = true
+		geometry_instance.extra_cull_margin = 4.0
+	if node is MeshInstance3D:
+		var mesh_instance: MeshInstance3D = node as MeshInstance3D
+		mesh_instance.visible = true
+		mesh_instance.layers = 1
+		_ensure_mesh_readability(mesh_instance)
+	for child: Node in node.get_children():
+		_restore_variant_render_visibility(child)
+
+
+func _ensure_mesh_readability(mesh_instance: MeshInstance3D) -> void:
+	if mesh_instance.mesh == null:
+		return
+	for surface_index: int in range(mesh_instance.mesh.get_surface_count()):
+		var active_material: Material = mesh_instance.get_active_material(surface_index)
+		if not (active_material is StandardMaterial3D):
+			continue
+		var source_material: StandardMaterial3D = active_material as StandardMaterial3D
+		if source_material.emission_enabled:
+			continue
+		var visible_material: StandardMaterial3D = source_material.duplicate() as StandardMaterial3D
+		if visible_material == null:
+			continue
+		visible_material.emission_enabled = true
+		visible_material.emission = Color(0.10, 0.26, 0.42, 1.0)
+		visible_material.emission_energy_multiplier = 0.55
+		mesh_instance.set_surface_override_material(surface_index, visible_material)
+
+
 func _respawn_authoritative(attacker_peer_id: int) -> void:
-	if attacker_peer_id > 0 and NetworkManager.has_method("record_kill"):
-		NetworkManager.record_kill(attacker_peer_id, owner_peer_id)
-	elif attacker_peer_id == 0 and NetworkManager.has_method("record_death"):
-		NetworkManager.record_death(owner_peer_id)
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+	if _is_arena_player_ship():
+		if attacker_peer_id > 0 and NetworkManager.has_method("record_kill"):
+			NetworkManager.record_kill(attacker_peer_id, owner_peer_id)
+		elif attacker_peer_id == 0 and NetworkManager.has_method("record_death"):
+			NetworkManager.record_death(owner_peer_id)
 
 	await get_tree().create_timer(RESPAWN_DELAY_SEC).timeout
 
