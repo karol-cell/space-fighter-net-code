@@ -159,7 +159,10 @@ func _configure_remote_ship_presentation() -> void:
 
 
 func set_selected_ship_index(index: int) -> void:
+	var prev_idx: int = selected_ship_index
 	selected_ship_index = clampi(index, 0, 2)
+	if prev_idx != selected_ship_index:
+		_has_logged_remote_ship_vis = false
 	if is_node_ready():
 		_apply_ship_variant(selected_ship_index)
 
@@ -432,6 +435,9 @@ func set_as_local_player(is_local: bool) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if not is_dead and is_node_ready():
+		_enforce_active_variant_visibility()
+
 	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
 		_update_engine_vfx(delta)
 		_update_damage_vfx()
@@ -1336,28 +1342,33 @@ func _apply_visual_visibility(visible_state: bool) -> void:
 				variant.visible = false
 		return
 
-	# Living ship: force BaseShip and VisualModel visible
+	_enforce_active_variant_visibility()
+
+
+func _enforce_active_variant_visibility() -> void:
+	var vm: Node3D = _get_visual_model()
+	if vm == null:
+		return
+
 	visible = true
 	vm.visible = true
 
-	var clamped_index: int = clampi(selected_ship_index, 0, 2)
+	var idx: int = clampi(selected_ship_index, 0, 2)
 	var active_variant: Node3D = null
 
-	for variant_index: int in range(3):
-		var variant: Node3D = _get_ship_variant(variant_index)
+	for i: int in range(3):
+		var variant: Node3D = _get_ship_variant(i)
 		if variant == null:
 			continue
-		if variant_index == clamped_index:
-			variant.visible = true
+		var is_active: bool = (i == idx)
+		variant.visible = is_active
+		if is_active:
 			if variant.scale.is_zero_approx() or not variant.scale.is_finite():
 				variant.scale = Vector3.ONE
 			active_variant = variant
 			_restore_variant_render_visibility(variant)
-		else:
-			variant.visible = false
 
-	# For remote ships, ensure all child meshes and Node3Ds are visible on layers = 1
-	var is_remote: bool = _is_remote_ship() or (not _is_local_player and multiplayer.has_multiplayer_peer())
+	var is_remote: bool = owner_peer_id != multiplayer.get_unique_id() or not _is_local_player
 	if is_remote and active_variant != null:
 		_force_remote_variant_mesh_visibility(active_variant)
 		if not _has_logged_remote_ship_vis and is_inside_tree():
@@ -1365,7 +1376,7 @@ func _apply_visual_visibility(visible_state: bool) -> void:
 			var mesh_count: int = _count_visible_meshes(active_variant)
 			print(
 				"[ShipVis] ship=%s selected=%d variant=%s visible=%s visible_meshes=%d"
-				% [name, clamped_index, active_variant.get_path(), str(active_variant.visible), mesh_count]
+				% [name, idx, active_variant.get_path(), str(active_variant.visible), mesh_count]
 			)
 
 
