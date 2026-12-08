@@ -145,6 +145,7 @@ func _spawn_ship(peer_id: int, requested_ship_index: int = -1) -> void:
 		return
 	var existing_ship: BaseShip = _find_ship(peer_id)
 	if existing_ship != null:
+		_set_ship_locality(existing_ship)
 		if requested_ship_index >= 0:
 			existing_ship.set_selected_ship_index(requested_ship_index)
 		_announce_ship_to_active_peers(existing_ship)
@@ -154,6 +155,7 @@ func _spawn_ship(peer_id: int, requested_ship_index: int = -1) -> void:
 		ship_index = requested_ship_index
 	var new_ship: BaseShip = _instantiate_ship(peer_id, clampi(ship_index, 0, 2))
 	ships_node.add_child(new_ship)
+	_set_ship_locality(new_ship)
 	if peer_id == 1:
 		call_deferred("_try_bind_local_ship", 1)
 	if multiplayer.has_multiplayer_peer():
@@ -320,6 +322,7 @@ func _apply_ship_snapshot_now(
 		ships_node.add_child(ship)
 	else:
 		ship.set_selected_ship_index(ship_index)
+	_set_ship_locality(ship)
 	ship.apply_replicated_state(ship_transform, ship_velocity, hull, shield, dead)
 	print("[SteamNet] Applied snapshot ship=Ship_%d dead=%s." % [peer_id, str(dead)])
 	_full_sync_request_pending = false
@@ -373,6 +376,9 @@ func _try_bind_local_ship(peer_id: int) -> bool:
 	var ship: BaseShip = _find_ship(peer_id)
 	if ship == null:
 		return false
+	if not _is_local_ship_owner(ship):
+		ship.set_as_local_player(false)
+		return false
 
 	var existing_rig: PCRig = get_node_or_null("PCRig_%d" % peer_id) as PCRig
 	if existing_rig:
@@ -388,6 +394,16 @@ func _try_bind_local_ship(peer_id: int) -> bool:
 	flight_hud.set_target_ship(ship)
 	pause_overlay.flight_rig = rig
 	return true
+
+
+func _set_ship_locality(ship: BaseShip) -> void:
+	ship.set_as_local_player(_is_local_ship_owner(ship))
+
+
+func _is_local_ship_owner(ship: BaseShip) -> bool:
+	if not multiplayer.has_multiplayer_peer():
+		return ship.owner_peer_id == SERVER_PEER_ID
+	return ship.owner_peer_id == multiplayer.get_unique_id()
 
 
 func _configure_celestial_lighting() -> void:

@@ -119,18 +119,12 @@ func _ready() -> void:
 
 
 func _configure_remote_ship_presentation() -> void:
-	if not multiplayer.has_multiplayer_peer():
-		return
-	if owner_peer_id == multiplayer.get_unique_id():
+	if _is_local_player:
 		return
 
 	cockpit_camera_3d.current = false
 	chase_camera_3d.current = false
-	var active_variant: Node3D = get_node_or_null(
-		"VisualModel/ShipVariant%d" % selected_ship_index
-	) as Node3D
-	if active_variant:
-		_restore_variant_render_visibility(active_variant)
+	_apply_visual_visibility(not is_dead)
 
 
 func set_selected_ship_index(index: int) -> void:
@@ -197,6 +191,7 @@ func _apply_ship_variant(index: int) -> void:
 		push_error("ShipVariant%d is missing a required Marker3D mount." % selected_ship_index)
 		return
 
+	_configure_remote_ship_presentation()
 	cockpit_camera_3d.global_transform = camera_mount.global_transform
 	chase_camera_3d.global_transform = chase_mount.global_transform
 	_update_camera_mode()
@@ -395,8 +390,14 @@ func _add_navigation_lights() -> void:
 
 
 func set_as_local_player(is_local: bool) -> void:
-	_is_local_player = is_local
+	var has_local_ownership: bool = (
+		not multiplayer.has_multiplayer_peer()
+		or owner_peer_id == multiplayer.get_unique_id()
+	)
+	_is_local_player = is_local and has_local_ownership
 	_update_camera_mode()
+	if not _is_local_player:
+		_configure_remote_ship_presentation()
 
 
 func _physics_process(delta: float) -> void:
@@ -694,6 +695,8 @@ func apply_replicated_state(
 			_set_ship_visibility(not p_is_dead)
 		else:
 			_apply_visual_visibility(not p_is_dead)
+		if not _is_local_player:
+			_configure_remote_ship_presentation()
 		var took_hull_dmg: bool = p_hull < _prev_replicated_hull - 0.01
 		var took_shield_dmg: bool = p_shield < _prev_replicated_shield - 0.01
 		_prev_replicated_hull = p_hull
@@ -1289,19 +1292,15 @@ func _set_ship_visibility(visible_state: bool) -> void:
 func _apply_visual_visibility(visible_state: bool) -> void:
 	if visual_model == null:
 		return
-	var model_visibility_changed: bool = visual_model.visible != visible_state
-	if model_visibility_changed:
-		visual_model.visible = visible_state
+	visual_model.visible = visible_state
 	for variant_index: int in range(3):
 		var variant: Node3D = visual_model.get_node_or_null(
 			"ShipVariant%d" % variant_index
 		) as Node3D
 		if variant:
 			var should_be_visible: bool = visible_state and variant_index == selected_ship_index
-			var variant_visibility_changed: bool = variant.visible != should_be_visible
-			if variant_visibility_changed:
-				variant.visible = should_be_visible
-			if should_be_visible and (model_visibility_changed or variant_visibility_changed):
+			variant.visible = should_be_visible
+			if should_be_visible:
 				_restore_variant_render_visibility(variant)
 
 
@@ -1318,7 +1317,10 @@ func _restore_variant_render_visibility(node: Node) -> void:
 		geometry_instance.ignore_occlusion_culling = true
 		geometry_instance.extra_cull_margin = 4.0
 	if node is MeshInstance3D:
-		_ensure_mesh_readability(node as MeshInstance3D)
+		var mesh_instance: MeshInstance3D = node as MeshInstance3D
+		mesh_instance.visible = true
+		mesh_instance.layers = 1
+		_ensure_mesh_readability(mesh_instance)
 	for child: Node in node.get_children():
 		_restore_variant_render_visibility(child)
 

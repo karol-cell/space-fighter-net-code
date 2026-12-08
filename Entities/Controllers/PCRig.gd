@@ -52,13 +52,16 @@ func _ready() -> void:
 	if target_ship:
 		var selected_ship_index: int = clampi(SettingsManager.selected_ship_index, 0, 2)
 		var peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
-		_is_local_player = target_ship.owner_peer_id == peer_id
+		_is_local_player = (
+			not multiplayer.has_multiplayer_peer()
+			or target_ship.owner_peer_id == peer_id
+		)
+		target_ship.set_as_local_player(_is_local_player)
 		target_ship.set_selected_ship_index(selected_ship_index)
 		if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
 			target_ship.sync_ship_selection.rpc(selected_ship_index)
 
-		if not multiplayer.has_multiplayer_peer() or _is_local_player:
-			target_ship.set_as_local_player(true)
+		if _is_local_player:
 			if not target_ship.damage_taken.is_connected(_on_target_ship_damage_taken):
 				target_ship.damage_taken.connect(_on_target_ship_damage_taken)
 			var hud: FlightHUD = get_tree().current_scene.get_node_or_null("FlightHUD") as FlightHUD
@@ -69,8 +72,6 @@ func _ready() -> void:
 				if not mouse_flight_mode_changed.is_connected(hud.update_control_mode):
 					mouse_flight_mode_changed.connect(hud.update_control_mode)
 				hud.update_control_mode(mouse_flight_enabled)
-		else:
-			target_ship.set_as_local_player(false)
 
 
 func _on_target_ship_damage_taken(_is_shield_hit: bool, hull_hit: bool) -> void:
