@@ -39,8 +39,11 @@ var _missile_lock_warning: Label
 var _incoming_missile_warning: Label
 var _respawn_countdown_label: Label
 var _respawn_countdown_remaining: float = 0.0
+var _race_countdown_label: Label
 var _fps_counter_label: Label
 var _fps_counter_refresh_remaining: float = 0.0
+var _mouse_flight_enabled: bool = true
+var _boost_binding_hint: String = ""
 
 @onready var shield_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/ShieldBar
 @onready var hull_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/HullBar
@@ -63,11 +66,13 @@ func _ready() -> void:
 	_create_waypoint_tracker()
 	_create_combat_hud()
 	_create_fps_counter()
+	_set_focus_mode_recursive(self)
 	hitmarker.modulate.a = 0.0
 	NetworkManager.scores_updated.connect(_on_scores_updated)
-	SettingsManager.settings_changed.connect(_update_fps_counter)
+	SettingsManager.settings_changed.connect(_on_settings_changed)
 	_on_scores_updated(NetworkManager.player_scores)
 	_update_fps_counter()
+	_update_hud_key_hints()
 
 	if (
 		target_ship != null
@@ -100,6 +105,18 @@ func _set_mouse_filter_recursive(node: Node) -> void:
 		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for child: Node in node.get_children():
 		_set_mouse_filter_recursive(child)
+
+
+func release_flight_ui_focus() -> void:
+	get_viewport().gui_release_focus()
+	_set_focus_mode_recursive(self)
+
+
+func _set_focus_mode_recursive(node: Node) -> void:
+	if node is Control:
+		(node as Control).focus_mode = Control.FOCUS_NONE
+	for child: Node in node.get_children():
+		_set_focus_mode_recursive(child)
 
 
 func set_as_local_player(ship: BaseShip) -> void:
@@ -182,13 +199,25 @@ func _on_damage_taken(is_shield_hit: bool, hull_hit: bool) -> void:
 
 
 func update_control_mode(mouse_flight_enabled: bool) -> void:
+	_mouse_flight_enabled = mouse_flight_enabled
 	if control_mode_label:
 		if mouse_flight_enabled:
-			control_mode_label.text = "CTRL: MOUSE FLIGHT [M]"
+			control_mode_label.text = "CTRL: MOUSE FLIGHT [%s]" % (
+				_get_action_hint("ship_toggle_mouse_flight")
+			)
 			control_mode_label.modulate = Color(0.2, 0.9, 1.0, 1.0)
 		else:
-			control_mode_label.text = "CTRL: KEYBOARD [M]"
+			control_mode_label.text = "CTRL: KEYBOARD [%s]" % (
+				_get_action_hint("ship_toggle_mouse_flight")
+			)
 			control_mode_label.modulate = Color(0.6, 0.7, 0.8, 0.7)
+
+
+func set_race_countdown(text: String) -> void:
+	if not is_instance_valid(_race_countdown_label):
+		return
+	_race_countdown_label.visible = not text.is_empty()
+	_race_countdown_label.text = text
 
 
 func show_gate_feedback(message: String, color: Color) -> void:
@@ -218,6 +247,11 @@ func set_race_target(world_target: Vector3, progress_text: String, callout_text:
 
 func update_race_target_position(world_target: Vector3) -> void:
 	_race_target_position = world_target
+
+
+func show_race_finish_msg(placement: int) -> void:
+	var msg: String = "FINISHED: #%d" % placement
+	show_gate_feedback(msg, Color(1.0, 0.9, 0.1))
 
 
 func _create_waypoint_tracker() -> void:
@@ -434,7 +468,30 @@ func _create_combat_hud() -> void:
 		106.0,
 		Color(1.0, 0.76, 0.24)
 	)
+	_race_countdown_label = _create_alert_label(
+		"RaceStartCountdown",
+		"3",
+		180.0,
+		Color(0.35, 0.95, 1.0)
+	)
+	_race_countdown_label.visible = false
 	_set_mouse_filter_recursive(_lock_root)
+
+
+func _get_action_hint(action_name: String) -> String:
+	return SettingsManager.get_action_binding_label(action_name)
+
+
+func _on_settings_changed() -> void:
+	_update_fps_counter()
+	_update_hud_key_hints()
+
+
+func _update_hud_key_hints() -> void:
+	_boost_binding_hint = _get_action_hint("ship_boost")
+	update_control_mode(_mouse_flight_enabled)
+	if is_instance_valid(target_ship):
+		_update_combat_hud()
 
 
 func _create_fps_counter() -> void:
@@ -484,17 +541,18 @@ func _create_alert_label(
 func _on_flares_changed(flares_available: bool, cooldown_remaining: float) -> void:
 	if not is_instance_valid(_flare_status_label):
 		return
+	var flare_hint: String = _get_action_hint("ship_deploy_flares")
 	if flares_available:
-		_flare_status_label.text = "FLARES: READY [F / RB]"
+		_flare_status_label.text = "FLARES: READY [%s]" % flare_hint
 		_flare_status_label.add_theme_color_override(
 			"font_color",
 			Color(0.35, 1.0, 0.48)
 		)
 	else:
-		_flare_status_label.text = "FLARES: %.1fs [F / RB]" % maxf(
-			0.0,
-			cooldown_remaining
-		)
+		_flare_status_label.text = "FLARES: %.1fs [%s]" % [
+			maxf(0.0, cooldown_remaining),
+			flare_hint
+		]
 		_flare_status_label.add_theme_color_override(
 			"font_color",
 			Color(1.0, 0.65, 0.2)
@@ -520,11 +578,12 @@ func _update_combat_hud() -> void:
 	crosshair.visible = not missile_mode
 	_lock_root.visible = missile_mode
 	if is_instance_valid(_weapon_mode_label):
+		var weapon_hint: String = _get_action_hint("ship_toggle_weapon")
 		_weapon_mode_label.text = (
-			"WEAPON: HOMING MISSILE [TAB / LB]"
+			"WEAPON: HOMING MISSILE [%s]"
 			if missile_mode
-			else "WEAPON: PRIMARY CANNONS [TAB / LB]"
-		)
+			else "WEAPON: PRIMARY CANNONS [%s]"
+		) % weapon_hint
 	if is_instance_valid(_flare_status_label):
 		_on_flares_changed(
 			target_ship.flares_ready,
@@ -646,21 +705,32 @@ func _set_lock_color(lock_color: Color) -> void:
 
 
 func _is_target_locked() -> bool:
-	var lock_sources: Array[Node] = get_tree().get_nodes_in_group("missile_lock_source")
-	for source: Node in lock_sources:
-		var locked_target: Node3D = source.get("missile_lock_target") as Node3D
-		var lock_progress: float = float(source.get("missile_lock_progress"))
-		if locked_target == target_ship and lock_progress > 0.0:
-			return true
+	if not is_instance_valid(target_ship) or target_ship.owner_peer_id <= 0:
+		return false
+	for enemy_value: Node in get_tree().get_nodes_in_group("base_ship"):
+		if enemy_value is BaseShip:
+			var enemy: BaseShip = enemy_value as BaseShip
+			if (
+				not enemy.is_dead
+				and enemy.owner_peer_id != target_ship.owner_peer_id
+				and enemy.locked_target_peer_id == target_ship.owner_peer_id
+			):
+				return true
 	return false
 
 
 func _has_incoming_missile() -> bool:
+	if not is_instance_valid(target_ship) or target_ship.owner_peer_id <= 0:
+		return false
 	var missiles: Array[Node] = get_tree().get_nodes_in_group("homing_missile")
 	for missile: Node in missiles:
-		var missile_target: Node3D = missile.get("target") as Node3D
-		if missile_target == target_ship:
-			return true
+		if missile is HomingMissile:
+			var homing_missile: HomingMissile = missile as HomingMissile
+			if (
+				homing_missile.shooter_peer_id != target_ship.owner_peer_id
+				and homing_missile.target_peer_id == target_ship.owner_peer_id
+			):
+				return true
 	return false
 
 
@@ -768,10 +838,10 @@ func _process(_delta: float) -> void:
 
 	if is_instance_valid(boost_label):
 		if target_ship.is_boosting:
-			boost_label.text = "BOOST [ACTIVE]"
+			boost_label.text = "BOOST [ACTIVE] [%s]" % _boost_binding_hint
 			boost_label.modulate = Color(0.2, 0.9, 1.0, 1.0)
 		else:
-			boost_label.text = "BOOST [READY]"
+			boost_label.text = "BOOST [READY] [%s]" % _boost_binding_hint
 			boost_label.modulate = Color(0.6, 0.7, 0.8, 0.7)
 	if _respawn_countdown_remaining > 0.0:
 		_respawn_countdown_remaining = maxf(

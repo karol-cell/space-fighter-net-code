@@ -11,6 +11,8 @@ const FLARE_LOST_LIFETIME: float = 2.0
 var target: Node3D
 var source: Node3D
 var owner_peer_id: int = 0
+var shooter_peer_id: int = 0
+var target_peer_id: int = 0
 var _direction: Vector3 = Vector3.FORWARD
 var _remaining_lifetime: float = MAX_LIFETIME
 var _exploded: bool = false
@@ -34,6 +36,9 @@ func configure(
 	target = target_node
 	source = source_node
 	owner_peer_id = attacker_peer_id
+	shooter_peer_id = attacker_peer_id
+	if target_node is BaseShip:
+		target_peer_id = (target_node as BaseShip).owner_peer_id
 	global_position = start_position
 	_direction = start_direction.normalized()
 	if _direction.length_squared() < 0.001:
@@ -126,7 +131,10 @@ func _physics_process(delta: float) -> void:
 		query.exclude = [(source as CollisionObject3D).get_rid()]
 	var result: Dictionary = space_state.intersect_ray(query)
 	var barrier_entry: Vector3 = Vector3.INF
-	if not SpawnHub.is_inside_spawn_hub(global_position):
+	if (
+		SettingsManager.selected_game_mode == SettingsManager.GameMode.TEST_ENVIRONMENT
+		and not SpawnHub.is_inside_spawn_hub(global_position)
+	):
 		barrier_entry = SpawnHub.spawn_hub_entry_point(
 			global_position,
 			next_position
@@ -155,6 +163,7 @@ func break_tracking_for(ship: Node3D) -> void:
 	if target != ship or _flare_lost or _exploded:
 		return
 	target = null
+	target_peer_id = 0
 	_flare_lost = true
 	_remaining_lifetime = minf(_remaining_lifetime, FLARE_LOST_LIFETIME)
 

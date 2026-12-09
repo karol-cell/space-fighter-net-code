@@ -39,6 +39,7 @@ var _ship_previous_button: Button
 var _ship_next_button: Button
 var _mode_race_button: Button
 var _mode_test_button: Button
+var _mode_deathmatch_button: Button
 var _graphics_value_labels: Array[Label] = []
 var _graphics_counter_toggle: CheckButton
 var _fps_counter_label: Label
@@ -404,13 +405,19 @@ func _build_play_screen() -> void:
 	setup_content.add_child(mode_title)
 	_mode_race_button = _make_button("RACE", Vector2(0.0, 46.0))
 	_mode_test_button = _make_button("TEST ENVIRONMENT", Vector2(0.0, 46.0))
+	_mode_deathmatch_button = _make_button("DEATHMATCH", Vector2(0.0, 46.0))
 	_mode_race_button.toggle_mode = true
 	_mode_test_button.toggle_mode = true
+	_mode_deathmatch_button.toggle_mode = true
 	setup_content.add_child(_mode_race_button)
 	setup_content.add_child(_mode_test_button)
+	setup_content.add_child(_mode_deathmatch_button)
 	_mode_race_button.pressed.connect(_on_mode_selected.bind(SettingsManager.GameMode.RACE))
 	_mode_test_button.pressed.connect(
 		_on_mode_selected.bind(SettingsManager.GameMode.TEST_ENVIRONMENT)
+	)
+	_mode_deathmatch_button.pressed.connect(
+		_on_mode_selected.bind(SettingsManager.GameMode.DEATHMATCH)
 	)
 	setup_content.add_child(HSeparator.new())
 	setup_content.add_child(_make_label("MATCH SETUP", 18, Color(0.38, 0.88, 1.0)))
@@ -438,7 +445,7 @@ func _build_play_screen() -> void:
 	join_selected_button.pressed.connect(_on_join_selected_pressed)
 	invite_button.pressed.connect(_on_invite_pressed)
 	host_steam_button.pressed.connect(_on_host_steam_pressed)
-	host_local_button.pressed.connect(_on_solo_launch_pressed)
+	host_local_button.pressed.connect(_on_host_local_pressed) # Changed from _on_solo_launch_pressed
 	join_local_button.pressed.connect(_on_join_local_pressed)
 
 
@@ -600,7 +607,7 @@ func _setup_ship_catalog() -> void:
 		0,
 		SettingsManager.SHIP_ARCHETYPE_COUNT - 1
 	)
-	ship_selector.select(_preview_ship_index)
+	# ship_selector.select(_preview_ship_index)
 	_update_ship_preview(_preview_ship_index)
 
 
@@ -695,6 +702,8 @@ func _on_mode_selected(mode_value: int) -> void:
 			SettingsManager.selected_game_mode = SettingsManager.GameMode.TEST_ENVIRONMENT
 		SettingsManager.GameMode.RACE:
 			SettingsManager.selected_game_mode = SettingsManager.GameMode.RACE
+		SettingsManager.GameMode.DEATHMATCH:
+			SettingsManager.selected_game_mode = SettingsManager.GameMode.DEATHMATCH
 		_:
 			push_error("MainMenu received an unsupported game mode.")
 			return
@@ -708,10 +717,15 @@ func _update_mode_buttons() -> void:
 	_mode_test_button.set_pressed_no_signal(
 		SettingsManager.selected_game_mode == SettingsManager.GameMode.TEST_ENVIRONMENT
 	)
+	_mode_deathmatch_button.set_pressed_no_signal(
+		SettingsManager.selected_game_mode == SettingsManager.GameMode.DEATHMATCH
+	)
 
 
 func _on_solo_launch_pressed() -> void:
-	_begin_ship_selection(PendingLaunchAction.SOLO)
+	_clear_status()
+	NetworkManager.disconnect_from_game()
+	_load_arena()
 
 
 func _on_host_local_pressed() -> void:
@@ -728,7 +742,9 @@ func _on_host_steam_pressed() -> void:
 	if not SteamManager or not SteamManager.is_steam_running:
 		status_label.text = "Steam is unavailable. Choose a local launch or LAN server."
 		return
-	_begin_ship_selection(PendingLaunchAction.HOST_STEAM)
+	_clear_status()
+	steam_status_label.text = "Creating Steam lobby..."
+	NetworkManager.host_steam_lobby(8)
 
 
 func _on_join_selected_pressed() -> void:
@@ -740,7 +756,10 @@ func _on_join_selected_pressed() -> void:
 	if lobby_id <= 0:
 		status_label.text = "The selected lobby has an invalid ID."
 		return
-	_begin_ship_selection(PendingLaunchAction.JOIN_LOBBY, lobby_id)
+	_clear_status()
+	steam_status_label.text = "Joining Steam lobby..."
+	status_label.text = "Connecting to Steam lobby..."
+	NetworkManager.join_steam_lobby(lobby_id)
 
 
 func _on_join_local_pressed() -> void:
@@ -865,7 +884,9 @@ func _update_steam_ui() -> void:
 
 
 func _on_steam_lobby_invite_accepted(lobby_id: int) -> void:
-	_begin_ship_selection(PendingLaunchAction.JOIN_LOBBY, lobby_id)
+	_clear_status()
+	steam_status_label.text = "Joining invited lobby..."
+	NetworkManager.join_steam_lobby(lobby_id)
 
 
 func _update_ship_preview(index: int) -> void:

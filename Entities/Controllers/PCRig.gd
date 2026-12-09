@@ -54,7 +54,10 @@ func _ready() -> void:
 	_setup_space_dust()
 
 	if target_ship:
-		var selected_ship_index: int = clampi(SettingsManager.selected_ship_index, 0, 2)
+		var selected_ship_index: int = target_ship.selected_ship_index
+		if selected_ship_index < 0:
+			selected_ship_index = SettingsManager.selected_ship_index
+		selected_ship_index = clampi(selected_ship_index, 0, 2)
 		var peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
 		_missile_mode_selected = target_ship.is_missile_mode
 		_is_local_player = (
@@ -139,6 +142,18 @@ func set_controls_paused(paused: bool) -> void:
 		_virtual_mouse_stick = Vector2.ZERO
 
 
+func align_to_ship_spawn(spawn_transform: Transform3D) -> void:
+	if target_ship == null:
+		return
+	target_ship.global_transform = spawn_transform
+	target_ship._angular_velocity = Vector3.ZERO
+	target_ship.throttle_input = 0.0
+	target_ship.strafe_input = Vector2.ZERO
+	target_ship.rotation_input = Vector3.ZERO
+	target_ship.velocity = Vector3.ZERO
+	_virtual_mouse_stick = Vector2.ZERO
+
+
 func _apply_test_damage() -> void:
 	if target_ship == null:
 		return
@@ -154,11 +169,12 @@ func _apply_test_damage() -> void:
 func _input(event: InputEvent) -> void:
 	if _controls_paused or _is_menu_open():
 		return
+	if not _is_local_player:
+		return
 	if (
 		multiplayer.has_multiplayer_peer()
 		and (
-			not _is_local_player
-			or target_ship == null
+			target_ship == null
 			or target_ship.owner_peer_id != multiplayer.get_unique_id()
 		)
 	):
@@ -167,24 +183,47 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key_event: InputEventKey = event as InputEventKey
 		if key_event.pressed and not key_event.echo:
-			if key_event.keycode == KEY_M:
+			if (
+				event.is_action_pressed("ship_toggle_mouse_flight")
+				or (
+					not SettingsManager.has_keyboard_binding("ship_toggle_mouse_flight")
+					and _is_key_pressed(key_event, KEY_M)
+				)
+			):
 				set_mouse_flight_enabled(not mouse_flight_enabled)
 				get_viewport().set_input_as_handled()
 				return
-			if key_event.keycode == KEY_K:
+			if _is_key_pressed(key_event, KEY_K):
 				_apply_test_damage()
 				get_viewport().set_input_as_handled()
 				return
 
-	if event.is_action_pressed("toggle_weapon_mode"):
-		_missile_mode_selected = not _missile_mode_selected
-		if target_ship != null:
-			target_ship.set_missile_mode(_missile_mode_selected)
+	var toggle_weapon_pressed: bool = event.is_action_pressed("ship_toggle_weapon")
+	if (
+		not toggle_weapon_pressed
+		and not SettingsManager.has_keyboard_binding("ship_toggle_weapon")
+		and event is InputEventKey
+	):
+		toggle_weapon_pressed = _is_key_pressed(event as InputEventKey, KEY_TAB)
+	if toggle_weapon_pressed:
+		if target_ship == null:
+			return
+		_missile_mode_selected = not target_ship.is_missile_mode
+		target_ship.set_missile_mode(_missile_mode_selected)
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("deploy_flares"):
+	if event.is_action_pressed("ship_deploy_flares"):
 		if target_ship != null:
 			target_ship.deploy_flares()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("ship_toggle_camera"):
+		if target_ship != null:
+			target_ship.set_chase_camera_enabled(not target_ship.use_chase_camera)
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("ship_toggle_mouse_flight"):
+		set_mouse_flight_enabled(not mouse_flight_enabled)
 		get_viewport().set_input_as_handled()
 		return
 
@@ -266,9 +305,9 @@ func _physics_process(delta: float) -> void:
 	var mouse_yaw: float = 0.0 if SettingsManager.mouse_x_as_roll else -mouse_steering.x
 	var mouse_roll: float = mouse_steering.x if SettingsManager.mouse_x_as_roll else 0.0
 
-	var action_pitch: float = Input.get_axis("pitch_down", "pitch_up")
-	var action_yaw: float = Input.get_axis("yaw_right", "yaw_left")
-	var action_roll: float = Input.get_axis("roll_left", "roll_right")
+	var action_pitch: float = Input.get_axis("ship_pitch_down", "ship_pitch_up")
+	var action_yaw: float = Input.get_axis("ship_yaw_right", "ship_yaw_left")
+	var action_roll: float = Input.get_axis("ship_roll_left", "ship_roll_right")
 	var gamepad_rotation: Vector3 = _get_gamepad_rotation_input()
 	var gamepad_pitch: float = _shape_gamepad_axis(gamepad_rotation.x)
 	var gamepad_yaw: float = _shape_gamepad_axis(gamepad_rotation.y)
@@ -282,13 +321,19 @@ func _physics_process(delta: float) -> void:
 	if absf(gamepad_rotation.z) > 0.001:
 		action_roll = gamepad_roll
 
-	var throttle: float = Input.get_axis("thrust_backward", "thrust_forward")
-	var gamepad_throttle: float = -_get_strongest_gamepad_axis(JOY_AXIS_LEFT_Y)
+	var throttle: float = Input.get_axis(
+		"ship_thrust_backward",
+		"ship_thrust_forward"
+	)
+	var gamepad_throttle: float = _get_bound_gamepad_axis(
+		"ship_thrust_backward",
+		"ship_thrust_forward"
+	)
 	if absf(gamepad_throttle) > 0.001:
 		throttle = _shape_gamepad_axis(gamepad_throttle)
 	var strafe: Vector2 = Vector2(
-		Input.get_axis("strafe_left", "strafe_right"),
-		Input.get_axis("strafe_down", "strafe_up")
+		Input.get_axis("ship_strafe_left", "ship_strafe_right"),
+		Input.get_axis("ship_strafe_down", "ship_strafe_up")
 	)
 
 	var final_pitch: float = clampf(
@@ -312,8 +357,8 @@ func _physics_process(delta: float) -> void:
 		final_roll *= -1.0
 
 	var rotation_input: Vector3 = Vector3(final_pitch, final_yaw, final_roll)
-	var boosting: bool = Input.is_action_pressed("boost") or _is_gamepad_boost_pressed()
-	var fire: bool = Input.is_action_pressed("fire_primary")
+	var boosting: bool = Input.is_action_pressed("ship_boost")
+	var fire: bool = Input.is_action_pressed("ship_fire")
 
 	_dispatch_control_input(
 		throttle,
@@ -372,8 +417,26 @@ func _is_menu_open() -> bool:
 	var current_scene: Node = get_tree().current_scene
 	if current_scene == null:
 		return false
+	var lobby_overlay: MatchLobbyOverlay = current_scene.find_child(
+		"MatchLobbyOverlay",
+		true,
+		false
+	) as MatchLobbyOverlay
+	if lobby_overlay != null and lobby_overlay.visible:
+		return true
 	var pause_overlay: PauseOverlay = current_scene.find_child("PauseOverlay", true, false) as PauseOverlay
 	return pause_overlay != null and pause_overlay.is_menu_open()
+
+
+func _is_key_pressed(key_event: InputEventKey, key_code: Key) -> bool:
+	return (
+		key_event.pressed
+		and not key_event.echo
+		and (
+			key_event.keycode == key_code
+			or key_event.physical_keycode == key_code
+		)
+	)
 
 
 func _get_virtual_mouse_steering(delta: float) -> Vector2:
@@ -412,34 +475,46 @@ func _shape_gamepad_axis(value: float) -> float:
 
 
 func _get_gamepad_rotation_input() -> Vector3:
-	var strongest_input: Vector3 = Vector3.ZERO
+	return Vector3(
+		_get_bound_gamepad_axis("ship_pitch_down", "ship_pitch_up"),
+		_get_bound_gamepad_axis("ship_yaw_right", "ship_yaw_left"),
+		_get_bound_gamepad_axis("ship_roll_left", "ship_roll_right")
+	)
+
+
+func _get_bound_gamepad_axis(negative_action: String, positive_action: String) -> float:
+	var negative_event: InputEvent = SettingsManager.get_action_controller_binding_event(
+		negative_action
+	)
+	var positive_event: InputEvent = SettingsManager.get_action_controller_binding_event(
+		positive_action
+	)
+	if (
+		not negative_event is InputEventJoypadMotion
+		or not positive_event is InputEventJoypadMotion
+	):
+		return 0.0
+	var negative_motion: InputEventJoypadMotion = negative_event as InputEventJoypadMotion
+	var positive_motion: InputEventJoypadMotion = positive_event as InputEventJoypadMotion
+	if negative_motion.axis != positive_motion.axis:
+		return 0.0
+
+	var strongest_input: float = 0.0
 	var connected_joypads: Array[int] = Input.get_connected_joypads()
 	for device_id: int in connected_joypads:
-		var rotation_axes: Vector3 = Vector3(
-			Input.get_joy_axis(device_id, JOY_AXIS_RIGHT_Y),
-			-Input.get_joy_axis(device_id, JOY_AXIS_LEFT_X),
-			Input.get_joy_axis(device_id, JOY_AXIS_RIGHT_X)
+		var axis_value: float = Input.get_joy_axis(
+			device_id,
+			positive_motion.axis
 		)
-		if absf(rotation_axes.x) > absf(strongest_input.x):
-			strongest_input.x = rotation_axes.x
-		if absf(rotation_axes.y) > absf(strongest_input.y):
-			strongest_input.y = rotation_axes.y
-		if absf(rotation_axes.z) > absf(strongest_input.z):
-			strongest_input.z = rotation_axes.z
+		var positive_strength: float = maxf(
+			0.0,
+			axis_value * signf(positive_motion.axis_value)
+		)
+		var negative_strength: float = maxf(
+			0.0,
+			axis_value * signf(negative_motion.axis_value)
+		)
+		var candidate_input: float = positive_strength - negative_strength
+		if absf(candidate_input) > absf(strongest_input):
+			strongest_input = candidate_input
 	return strongest_input
-
-
-func _get_strongest_gamepad_axis(axis: int) -> float:
-	var strongest_value: float = 0.0
-	for device_id: int in Input.get_connected_joypads():
-		var axis_value: float = Input.get_joy_axis(device_id, axis)
-		if absf(axis_value) > absf(strongest_value):
-			strongest_value = axis_value
-	return strongest_value
-
-
-func _is_gamepad_boost_pressed() -> bool:
-	for device_id: int in Input.get_connected_joypads():
-		if _shape_gamepad_axis(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_LEFT)) > 0.0:
-			return true
-	return false

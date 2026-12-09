@@ -1,6 +1,8 @@
 class_name TestArena
 extends Node3D
 
+enum MatchState { PRE_MATCH_LOBBY, IN_MATCH, RESPAWN_LOBBY }
+
 const RACE_CHECKPOINT_COUNT: int = 6
 const TEST_LOCK_ZONE_RADIUS: float = 120.0
 const TEST_LOCK_TURRET_POSITION: Vector3 = Vector3(700.0, 0.0, -850.0)
@@ -21,8 +23,21 @@ var _local_route: Array[FPVGate] = []
 var _race_finish_times: Dictionary[int, float] = {}
 var _local_route_index: int = 0
 var _race_start_msec: int = 0
-var _race_finished: bool = false
+var _local_player_finished: bool = false
 var _race_gameplay_ready: bool = false
+var _race_finished_peers: Array[int] = [] # Track who finished
+var _race_standings: Array[Dictionary] = [] # Ordered: {peer_id, time, placement}
+var _overview_camera: Camera3D
+var _overview_pivot: Node3D
+var _is_in_lobby: bool = true
+var _match_state: MatchState = MatchState.PRE_MATCH_LOBBY
+var _is_awaiting_respawn: bool = false
+var _lobby_overlay: MatchLobbyOverlay
+var _countdown_timer: float = 0.0
+var _last_countdown_sec: int = 0
+var _race_countdown_timer: float = 0.0
+var _race_countdown_go_timer: float = 0.0
+var _race_countdown_started: bool = false
 var _pending_powerup_state_peers: Array[int] = []
 var _spawn_pulse_tween: Tween = null
 var _race_standings_layer: CanvasLayer = null
@@ -56,7 +71,10 @@ var _arena_setup_complete: bool = false
 var _pending_ship_snapshots: Array[Callable] = []
 
 func _ready() -> void:
+	_setup_overview_camera()
+	_create_lobby_overlay()
 	_create_loading_overlay()
+	_enter_prematch_lobby()
 	_flight_rig = get_node_or_null("PCRig") as PCRig
 	if _flight_rig != null:
 		_flight_rig.set_controls_paused(true)
@@ -65,6 +83,9 @@ func _ready() -> void:
 		and not NetworkManager.player_disconnected.is_connected(_on_player_disconnected)
 	):
 		NetworkManager.player_disconnected.connect(_on_player_disconnected)
+
+	if NetworkManager:
+		NetworkManager.ready_states_updated.connect(_on_ready_states_updated)
 
 	if multiplayer.has_multiplayer_peer():
 		if multiplayer.is_server():
@@ -118,6 +139,7 @@ func _initialize_arena(seed_value: int, game_mode_value: int) -> void:
 	if (
 		game_mode_value != SettingsManager.GameMode.TEST_ENVIRONMENT
 		and game_mode_value != SettingsManager.GameMode.RACE
+		and game_mode_value != SettingsManager.GameMode.DEATHMATCH
 	):
 		push_error("TestArena received an unsupported game mode.")
 		return
@@ -137,8 +159,12 @@ func _initialize_arena(seed_value: int, game_mode_value: int) -> void:
 			_arena_generated = true
 			_finish_arena_setup()
 			_dismiss_loading_overlay()
-			if _flight_rig != null:
-				_flight_rig.set_controls_paused(false)
+			return
+		SettingsManager.GameMode.DEATHMATCH:
+			SettingsManager.selected_game_mode = SettingsManager.GameMode.DEATHMATCH
+			_arena_generated = true
+			_finish_arena_setup()
+			_dismiss_loading_overlay()
 			return
 		SettingsManager.GameMode.RACE:
 			SettingsManager.selected_game_mode = SettingsManager.GameMode.RACE
@@ -187,11 +213,11 @@ func _on_arena_generation_progress(percent: float, status_text: String) -> void:
 	_set_loading_progress(percent, status_text)
 
 
-@rpc("any_peer", "call_remote", "reliable")
+@rpc("any_peer", "call_local", "reliable")
 func _request_match_configuration() -> void:
 	if not multiplayer.is_server():
 		return
-	var sender_id: int = multiplayer.get_remote_sender_id()
+	var sender_id: int = NetworkManager.get_rpc_sender_peer_id()
 	if sender_id <= 0:
 		return
 	_receive_match_configuration.rpc_id(sender_id, active_game_mode, match_seed)
@@ -211,11 +237,117 @@ func _request_match_seed_from_server() -> void:
 	_request_match_configuration.rpc_id(1)
 
 
+func _setup_overview_camera() -> void:
+	_overview_pivot = Node3D.new()
+	_overview_pivot.name = "OverviewCameraPivot"
+	add_child(_overview_pivot)
+
+	_overview_camera = Camera3D.new()
+	_overview_camera.name = "LiveMapOverviewCamera"
+	_overview_pivot.add_child(_overview_camera)
+
+	# Position high above center
+	_overview_camera.position = Vector3(0, 180, 280)
+	_overview_camera.look_at(Vector3.ZERO)
+	_overview_camera.current = true # Start with overview
+
+
+func _create_lobby_overlay() -> void:
+	_lobby_overlay = MatchLobbyOverlay.new()
+	_lobby_overlay.name = "MatchLobbyOverlay"
+	add_child(_lobby_overlay)
+	_lobby_overlay.respawn_requested.connect(_on_respawn_requested)
+	_lobby_overlay.leave_to_menu_requested.connect(_return_to_main_menu)
+
+
+func _enter_prematch_lobby() -> void:
+	_is_in_lobby = true
+	_match_state = MatchState.PRE_MATCH_LOBBY
+	if is_instance_valid(_overview_camera):
+		_overview_camera.make_current()
+	if is_instance_valid(flight_hud):
+		flight_hud.visible = false
+	if is_instance_valid(_lobby_overlay):
+		_lobby_overlay.set_respawn_mode(false)
+		_lobby_overlay.visible = true
+	_set_target_dummies_active(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if is_instance_valid(_flight_rig):
+		_flight_rig.set_controls_paused(true)
+
+
+func _on_ready_states_updated(_states: Dictionary) -> void:
+	if not _is_in_lobby or not multiplayer.is_server():
+		return
+
+	var all_ready: bool = true
+	var peers: Array[int] = _get_race_player_ids()
+	for peer_id: int in peers:
+		var is_ready: bool = bool(NetworkManager.player_ready_states.get(peer_id, false))
+		if not is_ready:
+			all_ready = false
+			break
+
+	if all_ready and _countdown_timer <= 0.0:
+		_start_countdown.rpc()
+	elif not all_ready and _countdown_timer > 0.0:
+		_stop_countdown.rpc()
+
+
+@rpc("authority", "call_local", "reliable")
+func _start_countdown() -> void:
+	if active_game_mode == SettingsManager.GameMode.RACE:
+		_prepare_race_start()
+	_countdown_timer = 3.0
+
+
+@rpc("authority", "call_local", "reliable")
+func _stop_countdown() -> void:
+	_countdown_timer = 0.0
+	if _lobby_overlay:
+		_lobby_overlay.set_countdown(0)
+
+
 func _process(delta: float) -> void:
+	if _overview_pivot != null:
+		_overview_pivot.rotate_y(0.05 * delta)
+
+	if _race_countdown_go_timer > 0.0:
+		_race_countdown_go_timer -= delta
+		if _race_countdown_go_timer <= 0.0:
+			flight_hud.set_race_countdown("")
+	if _race_countdown_timer > 0.0:
+		_race_countdown_timer -= delta
+		var race_sec: int = maxi(1, ceili(_race_countdown_timer))
+		flight_hud.set_race_countdown(str(race_sec))
+		if _race_countdown_timer <= 0.0:
+			_race_countdown_timer = 0.0
+			_race_countdown_go_timer = 0.75
+			flight_hud.set_race_countdown("GO!")
+			_set_race_countdown_locked(false)
+			_race_start_msec = Time.get_ticks_msec()
+
+	if _countdown_timer > 0.0:
+		_countdown_timer -= delta
+		var sec: int = floori(_countdown_timer)
+		if sec != _last_countdown_sec:
+			_last_countdown_sec = sec
+			if _lobby_overlay:
+				_lobby_overlay.set_countdown(sec)
+
+		if _countdown_timer <= 0.0:
+			_countdown_timer = 0.0
+			if multiplayer.is_server():
+				if multiplayer.has_multiplayer_peer():
+					_launch_game.rpc()
+				else:
+					_launch_game()
+
 	if (
 		not _arena_setup_complete
 		or not multiplayer.has_multiplayer_peer()
 		or multiplayer.is_server()
+		or _is_in_lobby
 	):
 		return
 
@@ -237,22 +369,12 @@ func _finish_arena_setup() -> void:
 	if _arena_setup_complete:
 		return
 	_arena_setup_complete = true
-	print("[SteamNet] TestArena setup complete; applying %d queued snapshots." % _pending_ship_snapshots.size())
-	for snapshot_apply: Callable in _pending_ship_snapshots:
-		snapshot_apply.call()
-	_pending_ship_snapshots.clear()
+	if not _is_in_lobby:
+		_apply_pending_ship_snapshots()
 
 	if multiplayer.has_multiplayer_peer():
 		if multiplayer.is_server():
-			_arena_ready_peer_ids[SERVER_PEER_ID] = true
-			NetworkManager.register_arena_peer(SERVER_PEER_ID)
-			_spawn_ship(SERVER_PEER_ID)
 			NetworkManager.call_deferred("fulfill_pending_ship_requests")
-		else:
-			_request_local_ship_sync()
-	else:
-		_spawn_ship(SERVER_PEER_ID)
-	call_deferred("_bind_local_ship_when_ready")
 
 
 func is_arena_setup_complete() -> bool:
@@ -264,6 +386,7 @@ func _request_local_ship_sync() -> void:
 		not _arena_setup_complete
 		or not multiplayer.has_multiplayer_peer()
 		or multiplayer.is_server()
+		or _is_in_lobby
 	):
 		return
 	NetworkManager.request_player_ship.rpc_id(
@@ -293,16 +416,21 @@ func _on_player_disconnected(peer_id: int) -> void:
 
 
 func handle_player_ship_request(peer_id: int, requested_ship_index: int) -> void:
-	if not multiplayer.is_server() or peer_id <= 1 or not _arena_setup_complete:
+	if (
+		not multiplayer.is_server()
+		or peer_id <= 1
+		or not _arena_setup_complete
+		or _is_in_lobby
+	):
 		return
 	print("[SteamNet] Arena-ready handshake accepted from peer=%d." % peer_id)
 	if _find_ship(1) == null:
 		_spawn_ship(1)
 	var ship_index: int = clampi(requested_ship_index, 0, 2)
-	NetworkManager.player_ship_selections[peer_id] = ship_index
+	NetworkManager.set_peer_ship_index(peer_id, ship_index)
 	var requested_ship: BaseShip = _find_ship(peer_id)
 	if requested_ship == null:
-		_spawn_ship(peer_id, ship_index)
+		_spawn_ship(peer_id)
 	elif requested_ship.selected_ship_index != ship_index:
 		requested_ship.set_selected_ship_index(ship_index)
 
@@ -317,24 +445,27 @@ func _exit_tree() -> void:
 	for peer_id_value: Variant in _arena_ready_peer_ids.keys():
 		NetworkManager.unregister_arena_peer(int(peer_id_value))
 
-func _spawn_ship(peer_id: int, requested_ship_index: int = -1) -> void:
-	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+func _spawn_ship(peer_id: int) -> void:
+	if _is_in_lobby or (multiplayer.has_multiplayer_peer() and not multiplayer.is_server()):
 		return
+	var ship_index: int = NetworkManager.get_peer_ship_index(peer_id)
+	if not NetworkManager._peer_ship_indices.has(peer_id):
+		NetworkManager.set_peer_ship_index(peer_id, ship_index)
 	var existing_ship: BaseShip = _find_ship(peer_id)
 	if existing_ship != null:
 		_set_ship_locality(existing_ship)
-		if requested_ship_index >= 0:
-			existing_ship.set_selected_ship_index(requested_ship_index)
+		if existing_ship.selected_ship_index != ship_index:
+			existing_ship.set_selected_ship_index(ship_index)
 		_position_ship_for_race(existing_ship)
 		_announce_ship_to_active_peers(existing_ship)
 		return
-	var ship_index: int = int(NetworkManager.player_ship_selections.get(peer_id, SettingsManager.selected_ship_index))
-	if requested_ship_index >= 0:
-		ship_index = requested_ship_index
-	var new_ship: BaseShip = _instantiate_ship(peer_id, clampi(ship_index, 0, 2))
+	var new_ship: BaseShip = _instantiate_ship(peer_id, ship_index)
 	ships_node.add_child(new_ship)
 	_set_ship_locality(new_ship)
 	_position_ship_for_race(new_ship)
+	if multiplayer.is_server():
+		new_ship._set_combat_hitboxes_enabled(not new_ship.is_dead)
+	_set_ship_race_countdown_locked(new_ship)
 	if peer_id == 1:
 		call_deferred("_try_bind_local_ship", 1)
 	if multiplayer.has_multiplayer_peer():
@@ -366,11 +497,15 @@ func _instantiate_ship(peer_id: int, ship_index: int) -> BaseShip:
 	ship.owner_peer_id = peer_id
 	ship.set_multiplayer_authority(SERVER_PEER_ID)
 	if multiplayer.has_multiplayer_peer():
-		var spawn_position: Vector3 = _get_spawn_position(peer_id)
-		ship.transform = Transform3D(
-			Basis.looking_at(-spawn_position, Vector3.UP),
-			spawn_position
-		)
+		if active_game_mode == SettingsManager.GameMode.RACE:
+			var race_transform: Transform3D = _get_race_start_transform(peer_id)
+			ship.transform = race_transform
+		else:
+			var spawn_position: Vector3 = _get_spawn_position(peer_id)
+			ship.transform = Transform3D(
+				Basis.looking_at(-spawn_position, Vector3.UP),
+				spawn_position
+			)
 	else:
 		ship.transform = Transform3D.IDENTITY
 	ship.set_selected_ship_index(ship_index)
@@ -473,8 +608,8 @@ func apply_ship_snapshot(
 ) -> void:
 	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 		return
-	if not _arena_setup_complete:
-		print("[SteamNet] Queued early snapshot ship=Ship_%d until arena setup completes." % peer_id)
+	if not _arena_setup_complete or _is_in_lobby:
+		print("[SteamNet] Queued ship snapshot ship=Ship_%d until the match starts." % peer_id)
 		_pending_ship_snapshots.append(
 			_apply_ship_snapshot_now.bind(
 				peer_id,
@@ -514,14 +649,28 @@ func _apply_ship_snapshot_now(
 	else:
 		ship.set_selected_ship_index(ship_index)
 	_set_ship_locality(ship)
+	if peer_id == multiplayer.get_unique_id():
+		SettingsManager.selected_ship_index = clampi(ship_index, 0, 2)
 	ship.apply_replicated_state(ship_transform, ship_velocity, hull, shield, dead)
+	ship._spawn_transform = ship_transform
+	if active_game_mode == SettingsManager.GameMode.RACE:
+		_align_local_rig_to_spawn(ship)
+		_resolve_local_race_route()
 	print("[SteamNet] Applied snapshot ship=Ship_%d dead=%s." % [peer_id, str(dead)])
 	_full_sync_request_pending = false
 	if peer_id == multiplayer.get_unique_id():
 		_local_ship_received = true
 		call_deferred("_try_bind_local_ship", peer_id)
+		call_deferred("_try_initialize_race_gameplay")
 	if peer_id == 1:
 		_host_ship_received = true
+
+
+func _apply_pending_ship_snapshots() -> void:
+	print("[SteamNet] Applying %d queued ship snapshots." % _pending_ship_snapshots.size())
+	for snapshot_apply: Callable in _pending_ship_snapshots:
+		snapshot_apply.call()
+	_pending_ship_snapshots.clear()
 
 
 func apply_ship_state(
@@ -561,6 +710,138 @@ func _bind_local_ship_when_ready() -> void:
 	call_deferred("_try_bind_local_ship", local_peer_id)
 
 
+@rpc("authority", "call_local", "reliable")
+func _launch_game() -> void:
+	launch_match()
+
+
+func _on_respawn_requested(ship_index: int) -> void:
+	if not _is_awaiting_respawn or not is_instance_valid(local_ship):
+		return
+	var clamped_index: int = clampi(ship_index, 0, 2)
+	if multiplayer.has_multiplayer_peer():
+		if multiplayer.is_server():
+			request_respawn_with_ship(clamped_index)
+		else:
+			request_respawn_with_ship.rpc_id(1, clamped_index)
+	else:
+		local_ship.respawn_with_ship_authoritative(clamped_index)
+		handle_peer_ship_respawned(
+			SERVER_PEER_ID,
+			clamped_index,
+			local_ship.global_transform,
+			local_ship.current_hull,
+			local_ship.current_shield
+		)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func request_respawn_with_ship(ship_index: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender_id: int = NetworkManager.get_rpc_sender_peer_id()
+	if sender_id <= 0:
+		return
+	var ship: BaseShip = _find_ship(sender_id)
+	if (
+		ship == null
+		or not ship.is_dead
+		or (
+			active_game_mode != SettingsManager.GameMode.DEATHMATCH
+			and active_game_mode != SettingsManager.GameMode.TEST_ENVIRONMENT
+		)
+	):
+		return
+	var selected_index: int = clampi(ship_index, 0, 2)
+	NetworkManager.set_peer_ship_index(sender_id, selected_index)
+	NetworkManager._broadcast_ship_selections.rpc(NetworkManager.player_ship_selections)
+	ship.respawn_with_ship_authoritative(selected_index)
+	NetworkManager.broadcast_ship_snapshot(ship)
+	if sender_id == SERVER_PEER_ID:
+		handle_peer_ship_respawned(
+			sender_id,
+			selected_index,
+			ship.global_transform,
+			ship.current_hull,
+			ship.current_shield
+		)
+	else:
+		NetworkManager.notify_peer_ship_respawned.rpc_id(
+			sender_id,
+			sender_id,
+			selected_index,
+			ship.global_transform,
+			ship.current_hull,
+			ship.current_shield
+		)
+
+
+func _on_ship_destroyed(ship: BaseShip, _attacker_id: int) -> void:
+	if ship == local_ship:
+		if active_game_mode == SettingsManager.GameMode.RACE:
+			return # Race handles its own auto-respawn
+		handle_peer_ship_destroyed(ship.owner_peer_id)
+
+
+func handle_peer_ship_destroyed(peer_id: int) -> void:
+	var local_peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+	if (
+		peer_id != local_peer_id
+		or (
+			active_game_mode != SettingsManager.GameMode.DEATHMATCH
+			and active_game_mode != SettingsManager.GameMode.TEST_ENVIRONMENT
+		)
+	):
+		return
+	_is_awaiting_respawn = true
+	_match_state = MatchState.RESPAWN_LOBBY
+	flight_hud.visible = false
+	_overview_camera.make_current()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if is_instance_valid(_flight_rig):
+		_flight_rig.set_controls_paused(true)
+	if _lobby_overlay:
+		_lobby_overlay.set_respawn_mode(true)
+		_lobby_overlay.visible = true
+
+
+func handle_peer_ship_respawned(
+	peer_id: int,
+	ship_index: int,
+	ship_transform: Transform3D,
+	hull: float,
+	shield: float
+) -> void:
+	var local_peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+	if peer_id != local_peer_id:
+		return
+	_is_awaiting_respawn = false
+	_match_state = MatchState.IN_MATCH
+	if is_instance_valid(local_ship):
+		local_ship.set_selected_ship_index(ship_index)
+		local_ship.apply_replicated_state(
+			ship_transform,
+			Vector3.ZERO,
+			hull,
+			shield,
+			false
+		)
+	if _lobby_overlay:
+		_lobby_overlay.close_for_flight(flight_hud)
+	else:
+		flight_hud.release_flight_ui_focus()
+	flight_hud.visible = true
+	if is_instance_valid(_flight_rig):
+		_flight_rig.set_controls_paused(false)
+	if is_instance_valid(local_ship):
+		local_ship.camera_3d.make_current()
+	Input.mouse_mode = (
+		Input.MOUSE_MODE_CAPTURED
+		if is_instance_valid(_flight_rig) and _flight_rig.mouse_flight_enabled
+		else Input.MOUSE_MODE_VISIBLE
+	)
+
+
 func _try_bind_local_ship(peer_id: int) -> bool:
 	if _spawned_rig_peer_id == peer_id:
 		return true
@@ -579,24 +860,107 @@ func _try_bind_local_ship(peer_id: int) -> bool:
 	rig.name = "PCRig_%d" % peer_id
 	rig.target_ship = ship
 	add_child(rig)
+	_flight_rig = rig
 	_spawned_rig_peer_id = peer_id
 
 	ship.set_as_local_player(true)
+	if not ship.ship_destroyed.is_connected(_on_ship_destroyed):
+		ship.ship_destroyed.connect(_on_ship_destroyed)
+
 	flight_hud.set_target_ship(ship)
 	pause_overlay.flight_rig = rig
 	local_ship = ship
 	_try_initialize_local_gameplay()
+	_align_local_rig_to_spawn(ship)
+	_resolve_local_race_route()
+	_try_initialize_race_gameplay()
 	return true
 
 
 func _try_initialize_local_gameplay() -> void:
 	if not _arena_generated or not is_instance_valid(local_ship):
 		return
+
+	# Only launch if not in lobby
+	if _is_in_lobby:
+		flight_hud.visible = false
+		_overview_camera.current = true
+		if is_instance_valid(local_ship):
+			local_ship.set_as_local_player(true) # Bind for HUD but keep camera on overview
+			_overview_camera.make_current()
+		return
+
+	flight_hud.visible = true
+	flight_hud.release_flight_ui_focus()
+	local_ship.camera_3d.make_current()
 	if active_game_mode == SettingsManager.GameMode.RACE:
-		_position_local_ship()
-		_initialize_race_gameplay()
+		_resolve_local_race_route()
+		_try_initialize_race_gameplay()
 	elif _flight_rig != null:
+		_flight_rig.set_controls_paused(_is_awaiting_respawn)
+		if not _is_awaiting_respawn:
+			local_ship.camera_3d.make_current()
+
+
+func launch_match() -> void:
+	if not _is_in_lobby:
+		return
+	_is_in_lobby = false
+	_match_state = MatchState.IN_MATCH
+	_apply_pending_ship_snapshots()
+	_prepare_race_start()
+	_overview_camera.current = false
+	if _lobby_overlay:
+		_lobby_overlay.close_for_flight(flight_hud)
+	else:
+		flight_hud.release_flight_ui_focus()
+	flight_hud.visible = is_instance_valid(local_ship)
+	if active_game_mode == SettingsManager.GameMode.DEATHMATCH:
+		_set_target_dummies_active(true)
+
+	if multiplayer.has_multiplayer_peer():
+		if multiplayer.is_server():
+			_arena_ready_peer_ids[SERVER_PEER_ID] = true
+			NetworkManager.register_arena_peer(SERVER_PEER_ID)
+			_spawn_ship(SERVER_PEER_ID)
+		else:
+			_request_local_ship_sync()
+	else:
+		_spawn_ship(SERVER_PEER_ID)
+
+	if is_instance_valid(_flight_rig):
 		_flight_rig.set_controls_paused(false)
+	if is_instance_valid(local_ship):
+		_try_initialize_local_gameplay()
+	if active_game_mode == SettingsManager.GameMode.RACE:
+		_set_race_countdown_locked(true)
+		if multiplayer.is_server():
+			_start_race_countdown.rpc()
+		else:
+			_start_race_countdown()
+
+
+func _set_target_dummies_active(active: bool) -> void:
+	var dummies: Node3D = get_node_or_null("TargetDummies") as Node3D
+	if dummies == null:
+		return
+	dummies.visible = active
+	for child: Node in dummies.get_children():
+		child.set_process(active)
+		child.set_physics_process(active)
+		if child is BaseShip:
+			var dummy_ship: BaseShip = child as BaseShip
+			dummy_ship._set_combat_hitboxes_enabled(active)
+
+
+func _return_to_main_menu() -> void:
+	NetworkManager.disconnect_from_game()
+	multiplayer.multiplayer_peer = null
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var change_error: Error = get_tree().change_scene_to_file("res://UI/MainMenu.tscn")
+	if change_error != OK:
+		push_error("TestArena: Failed to return to the main menu (Error: %d)." % change_error)
 
 
 func _set_ship_locality(ship: BaseShip) -> void:
@@ -771,20 +1135,8 @@ func _position_ship_for_race(ship: BaseShip) -> void:
 	var spawn_transform: Transform3D = spawn_transforms[spawn_index]
 	var route_value: Array = _player_routes.get(ship.owner_peer_id, [])
 	var first_gate: FPVGate = route_value[0] as FPVGate if not route_value.is_empty() else null
-	var direction: Vector3 = (
-		first_gate.global_position - spawn_transform.origin
-		if is_instance_valid(first_gate)
-		else -spawn_transform.basis.z
-	)
-	var up_direction: Vector3 = (
-		Vector3.FORWARD
-		if absf(direction.normalized().dot(Vector3.UP)) > 0.98
-		else Vector3.UP
-	)
-	ship.global_transform = Transform3D(
-		Basis.looking_at(direction, up_direction),
-		spawn_transform.origin
-	)
+	ship.global_transform = _get_race_start_transform(ship.owner_peer_id)
+	ship._spawn_transform = ship.global_transform
 	ship.set_race_respawn_destination(first_gate, spawn_transforms)
 
 
@@ -800,6 +1152,109 @@ func _get_race_player_ids() -> Array[int]:
 		player_ids.append(1)
 	player_ids.sort()
 	return player_ids
+
+
+func _prepare_race_start() -> void:
+	if active_game_mode != SettingsManager.GameMode.RACE or not _arena_generated:
+		return
+	if checkpoint_gates.is_empty():
+		return
+	var player_ids: Array[int] = _get_race_player_ids()
+	if _arena_generator != null:
+		var resolved_routes: Dictionary[int, Array] = _arena_generator.generate_player_routes(
+			player_ids,
+			checkpoint_gates,
+			RACE_CHECKPOINT_COUNT
+		)
+		if not resolved_routes.is_empty():
+			_player_routes = resolved_routes
+	for peer_id: int in player_ids:
+		var ship: BaseShip = _find_ship(peer_id)
+		if ship != null:
+			_position_ship_for_race(ship)
+
+
+func _get_race_start_transform(peer_id: int) -> Transform3D:
+	var spawn_slot: int = _get_spawn_slot(peer_id)
+	var spawn_index: int = posmod(spawn_slot, spawn_transforms.size())
+	var slot_position: Vector3 = spawn_transforms[spawn_index].origin
+	var route_value: Array = _player_routes.get(peer_id, [])
+	if route_value.is_empty():
+		for fallback_peer: int in _player_routes.keys():
+			route_value = _player_routes.get(fallback_peer, [])
+			if not route_value.is_empty():
+				break
+	var checkpoint_1_pos: Vector3 = (
+		(route_value[0] as FPVGate).global_position
+		if not route_value.is_empty() and is_instance_valid(route_value[0])
+		else Vector3.FORWARD
+	)
+	var direction: Vector3 = (checkpoint_1_pos - slot_position).normalized()
+	return Transform3D(Basis.looking_at(direction, Vector3.UP), slot_position)
+
+
+func _set_ship_race_countdown_locked(ship: BaseShip) -> void:
+	if not is_instance_valid(ship):
+		return
+	ship.race_countdown_locked = (
+		active_game_mode == SettingsManager.GameMode.RACE
+		and _race_countdown_started
+	)
+
+
+func _set_race_countdown_locked(locked: bool) -> void:
+	for child: Node in ships_node.get_children():
+		if child is BaseShip:
+			(child as BaseShip).race_countdown_locked = locked
+
+
+@rpc("authority", "call_local", "reliable")
+func _start_race_countdown() -> void:
+	if active_game_mode != SettingsManager.GameMode.RACE:
+		return
+	_race_countdown_started = true
+	_race_countdown_timer = 3.0
+	_race_countdown_go_timer = 0.0
+	_set_race_countdown_locked(true)
+	flight_hud.set_race_countdown("3")
+
+
+func _align_local_rig_to_spawn(ship: BaseShip) -> void:
+	if not is_instance_valid(ship) or not is_instance_valid(_flight_rig):
+		return
+	if _flight_rig.target_ship == ship:
+		_flight_rig.align_to_ship_spawn(ship.global_transform)
+
+
+func _resolve_local_race_route() -> void:
+	if active_game_mode != SettingsManager.GameMode.RACE:
+		return
+	var peer_id: int = (
+		multiplayer.get_unique_id()
+		if multiplayer.has_multiplayer_peer()
+		else SERVER_PEER_ID
+	)
+	local_ship = local_ship if is_instance_valid(local_ship) else _find_ship(peer_id)
+	if not is_instance_valid(local_ship):
+		return
+	_local_route.clear()
+	var route_value: Array = _player_routes.get(peer_id, [])
+	for gate_value: Variant in route_value:
+		var route_gate: FPVGate = gate_value as FPVGate
+		if route_gate != null:
+			_local_route.append(route_gate)
+
+
+func _try_initialize_race_gameplay() -> void:
+	if (
+		active_game_mode != SettingsManager.GameMode.RACE
+		or _is_in_lobby
+		or not _arena_generated
+		or not is_instance_valid(local_ship)
+		or _local_route.is_empty()
+	):
+		return
+	_initialize_race_gameplay()
 
 
 func _initialize_race_gameplay() -> void:
@@ -826,8 +1281,11 @@ func _initialize_race_gameplay() -> void:
 			gate.gate_passed.connect(_on_gate_passed)
 
 	_local_route_index = 0
-	_race_start_msec = Time.get_ticks_msec()
-	_race_finished = false
+	_race_start_msec = 0
+	_local_player_finished = false
+	_race_finish_times.clear()
+	_race_finished_peers.clear()
+	_race_standings.clear()
 	_set_current_race_target()
 	_race_gameplay_ready = true
 	if multiplayer.has_multiplayer_peer():
@@ -1014,7 +1472,7 @@ func _brighten_spawn_sphere() -> void:
 
 
 func _on_gate_passed(ship: BaseShip, gate: FPVGate) -> void:
-	if ship != local_ship or not _is_local_ship_owner(ship) or _race_finished:
+	if ship != local_ship or not _is_local_ship_owner(ship) or _local_player_finished:
 		return
 	if _local_route_index >= _local_route.size() or not is_instance_valid(gate):
 		return
@@ -1035,7 +1493,7 @@ func _physics_process(_delta: float) -> void:
 	if (
 		active_game_mode != SettingsManager.GameMode.RACE
 		or not _race_gameplay_ready
-		or _race_finished
+		or _local_player_finished
 		or _local_route.is_empty()
 	):
 		return
@@ -1222,18 +1680,17 @@ func _create_test_zone_label(
 
 
 func _finish_race() -> void:
-	if _race_finished:
+	if _local_player_finished:
 		return
-	_race_finished = true
+	_local_player_finished = true
 	var local_peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
 	var elapsed_seconds: float = float(Time.get_ticks_msec() - _race_start_msec) / 1000.0
 	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
 		_submit_race_finish.rpc_id(1, local_peer_id, elapsed_seconds)
-		_race_finish_times[local_peer_id] = elapsed_seconds
-		var flight_rig: PCRig = get_node_or_null("PCRig") as PCRig
+		# Local prediction of finish
+		var flight_rig: PCRig = get_node_or_null("PCRig_%d" % local_peer_id) as PCRig
 		if flight_rig != null:
 			flight_rig.set_controls_paused(true)
-		_show_race_standings(_race_finish_times)
 		return
 	_record_race_finish(local_peer_id, elapsed_seconds)
 
@@ -1242,36 +1699,78 @@ func _finish_race() -> void:
 func _submit_race_finish(peer_id: int, elapsed_seconds: float) -> void:
 	if not multiplayer.is_server() or not is_finite(elapsed_seconds) or elapsed_seconds < 0.0:
 		return
-	if multiplayer.get_remote_sender_id() != peer_id:
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id != peer_id:
 		return
 	_record_race_finish(peer_id, elapsed_seconds)
 
 
 func _record_race_finish(peer_id: int, elapsed_seconds: float) -> void:
-	if _race_finish_times.has(peer_id):
+	if _race_finished_peers.has(peer_id):
 		return
+	_race_finished_peers.append(peer_id)
+	var placement: int = _race_finished_peers.size()
 	_race_finish_times[peer_id] = elapsed_seconds
+	var result: Dictionary = {
+		"peer_id": peer_id,
+		"time": elapsed_seconds,
+		"placement": placement
+	}
+	_race_standings.append(result)
+
 	if multiplayer.has_multiplayer_peer():
-		_sync_race_finish_times.rpc(_race_finish_times)
+		_sync_race_finish.rpc(peer_id, elapsed_seconds, placement)
+
+		# Check if all participants finished
+		var all_finished: bool = true
+		for peer_id_value: Variant in _arena_ready_peer_ids.keys():
+			var p_id: int = int(peer_id_value)
+			if not _race_finished_peers.has(p_id):
+				all_finished = false
+				break
+		if all_finished:
+			_sync_race_complete.rpc(_race_standings)
 	else:
-		_show_race_standings(_race_finish_times)
+		if flight_hud != null:
+			flight_hud.show_race_finish_msg(placement)
+		_show_race_standings(_race_standings)
 
 
 @rpc("authority", "call_local", "reliable")
-func _sync_race_finish_times(finish_times: Dictionary[int, float]) -> void:
-	_race_finish_times.clear()
-	for peer_key: Variant in finish_times:
-		if peer_key is int:
-			_race_finish_times[peer_key] = float(finish_times[peer_key])
+func _sync_race_finish(peer_id: int, elapsed_seconds: float, placement: int) -> void:
+	var result: Dictionary = {
+		"peer_id": peer_id,
+		"time": elapsed_seconds,
+		"placement": placement
+	}
+	# Add to standings if not already there
+	var exists: bool = false
+	for entry: Dictionary in _race_standings:
+		if entry["peer_id"] == peer_id:
+			exists = true
+			break
+	if not exists:
+		_race_standings.append(result)
+		_race_finished_peers.append(peer_id)
+		_race_finish_times[peer_id] = elapsed_seconds
+
 	var local_peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
-	if _race_finish_times.has(local_peer_id):
-		var flight_rig: PCRig = get_node_or_null("PCRig") as PCRig
-		if flight_rig != null:
-			flight_rig.set_controls_paused(true)
-		_show_race_standings(_race_finish_times)
+	if peer_id == local_peer_id:
+		_local_player_finished = true
+		var rig: PCRig = get_node_or_null("PCRig_%d" % local_peer_id) as PCRig
+		if rig != null:
+			rig.set_controls_paused(true)
+		if flight_hud != null:
+			flight_hud.show_race_finish_msg(placement)
 
 
-func _show_race_standings(finish_times: Dictionary[int, float]) -> void:
+@rpc("authority", "call_local", "reliable")
+func _sync_race_complete(final_standings: Array[Dictionary]) -> void:
+	_race_standings = final_standings
+	_show_race_standings(_race_standings)
+
+
+func _show_race_standings(standings: Array[Dictionary]) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if _race_standings_layer != null:
 		_race_standings_layer.queue_free()
@@ -1315,15 +1814,14 @@ func _show_race_standings(finish_times: Dictionary[int, float]) -> void:
 	var content: VBoxContainer = VBoxContainer.new()
 	content.add_theme_constant_override("separation", 14)
 	panel.add_child(content)
-	var sorted_players: Array[int] = []
-	for peer_id: int in finish_times:
-		sorted_players.append(peer_id)
-	sorted_players.sort_custom(func(first_peer: int, second_peer: int) -> bool:
-		return finish_times[first_peer] < finish_times[second_peer]
+	var sorted_standings: Array[Dictionary] = standings.duplicate()
+	sorted_standings.sort_custom(func(first: Dictionary, second: Dictionary) -> bool:
+		return int(first.get("placement", 0)) < int(second.get("placement", 0))
 	)
 	var winner_text: String = "AWAITING FINISHER"
-	if not sorted_players.is_empty():
-		winner_text = "%s WINS" % NetworkManager.get_player_name(sorted_players[0])
+	if not sorted_standings.is_empty():
+		var winner_peer_id: int = int(sorted_standings[0].get("peer_id", 0))
+		winner_text = "%s WINS" % NetworkManager.get_player_name(winner_peer_id)
 	var title: Label = Label.new()
 	title.text = "RACE COMPLETE"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1338,8 +1836,13 @@ func _show_race_standings(finish_times: Dictionary[int, float]) -> void:
 	content.add_child(winner_label)
 
 	var local_peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
-	var placement: int = sorted_players.find(local_peer_id) + 1
-	var elapsed_seconds: float = finish_times.get(local_peer_id, 0.0)
+	var placement: int = 0
+	var elapsed_seconds: float = 0.0
+	for result: Dictionary in sorted_standings:
+		if int(result.get("peer_id", 0)) == local_peer_id:
+			placement = int(result.get("placement", 0))
+			elapsed_seconds = float(result.get("time", 0.0))
+			break
 	var player_count: int = maxi(1, _get_race_player_ids().size())
 	var result_label: Label = Label.new()
 	result_label.text = "PLACEMENT  %d / %d     |     TIME  %s" % [
@@ -1354,12 +1857,17 @@ func _show_race_standings(finish_times: Dictionary[int, float]) -> void:
 	standings_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	standings_label.add_theme_color_override("font_color", Color(0.78, 0.86, 0.94))
 	var standings_text: String = ""
-	for player_index: int in range(sorted_players.size()):
-		var finished_peer: int = sorted_players[player_index]
+	for player_index: int in range(sorted_standings.size()):
+		var finished_peer: int = int(sorted_standings[player_index].get("peer_id", 0))
+		var finish_time: float = float(sorted_standings[player_index].get("time", 0.0))
+		var finish_placement: int = int(sorted_standings[player_index].get(
+			"placement",
+			player_index + 1
+		))
 		standings_text += "%d. %s — %s\n" % [
-			player_index + 1,
+			finish_placement,
 			NetworkManager.get_player_name(finished_peer),
-			_format_race_time(finish_times[finished_peer])
+			_format_race_time(finish_time)
 		]
 	standings_label.text = standings_text.strip_edges()
 	content.add_child(standings_label)
