@@ -1,14 +1,12 @@
-[gd_scene load_steps=26 format=3 uid="uid://test_arena_scene"]
+[gd_scene load_steps=25 format=3 uid="uid://test_arena_scene"]
 
 [ext_resource type="PackedScene" path="res://Entities/Ship/BaseShip.tscn" id="1_baseship_scene"]
-[ext_resource type="Script" path="res://Entities/Controllers/PCRig.gd" id="2_pcrig"]
 [ext_resource type="PackedScene" path="res://UI/FlightHUD.tscn" id="3_flighthud_scene"]
 [ext_resource type="Shader" path="res://Assets/Shaders/space_sky.gdshader" id="4_space_sky_shader"]
 [ext_resource type="PackedScene" path="res://UI/PauseOverlay.tscn" id="6_pause_overlay"]
 [ext_resource type="Script" path="res://Scenes/TestArena.gd" id="7_test_arena"]
 [ext_resource type="PackedScene" path="res://Assets/Models/moon.glb" id="9_moon_model"]
 [ext_resource type="PackedScene" path="res://Entities/Course/FPVGate.tscn" id="10_fpv_gate"]
-[ext_resource type="PackedScene" path="res://Entities/Course/FPVGateSmall.tscn" id="11_fpv_gate_small"]
 [ext_resource type="PackedScene" path="res://Entities/Course/FPVGateMedium.tscn" id="12_fpv_gate_medium"]
 [ext_resource type="PackedScene" path="res://Entities/Course/FPVGateLarge.tscn" id="13_fpv_gate_large"]
 
@@ -109,12 +107,7 @@ update_mode = 1
 box_extents = Vector3(600, 400, 800)
 position = Vector3(0, 0, -300)
 
-[node name="BaseShip" parent="." instance=ExtResource("1_baseship_scene")]
-
-[node name="PCRig" type="Node3D" parent="." node_paths=PackedStringArray("target_ship")]
-script = ExtResource("2_pcrig")
-target_ship = NodePath("../BaseShip")
-
+[node name="Ships" type="Node3D" parent="."]
 
 [node name="ReferenceObjects" type="Node3D" parent="."]
 
@@ -159,51 +152,56 @@ collision_layer = 1
 shape = SubResource("BoxShape3D_pillar")
 
 [node name="Moon05" type="StaticBody3D" parent="ReferenceObjects"]
-transform = Transform3D(0.22, 0, 0, 0, 0.22, 0, 0, 0, 0.22, 0, 18, -135)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 18, -135)
 collision_layer = 1
 
 [node name="MoonModel" parent="ReferenceObjects/Moon05" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.22, 0.22, 0.22)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon05"]
 shape = SubResource("SphereShape3D_moon")
 
 [node name="Moon06" type="StaticBody3D" parent="ReferenceObjects"]
-transform = Transform3D(0.35, 0, 0, 0, 0.35, 0, 0, 0, 0.35, -85, -16, -150)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -85, -16, -150)
 collision_layer = 1
 
 [node name="MoonModel" parent="ReferenceObjects/Moon06" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.35, 0.35, 0.35)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon06"]
 shape = SubResource("SphereShape3D_moon")
 
 [node name="Moon07" type="StaticBody3D" parent="ReferenceObjects"]
-transform = Transform3D(0.47, 0, 0, 0, 0.47, 0, 0, 0, 0.47, 95, 28, -185)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 95, 28, -185)
 collision_layer = 1
 
 [node name="MoonModel" parent="ReferenceObjects/Moon07" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.47, 0.47, 0.47)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon07"]
 shape = SubResource("SphereShape3D_moon")
 
 [node name="Moon08" type="StaticBody3D" parent="ReferenceObjects"]
-transform = Transform3D(0.28, 0, 0, 0, 0.28, 0, 0, 0, 0.28, -130, 42, -240)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -130, 42, -240)
 collision_layer = 1
 
 [node name="MoonModel" parent="ReferenceObjects/Moon08" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.28, 0.28, 0.28)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon08"]
 shape = SubResource("SphereShape3D_moon")
 
 [node name="Moon09" type="StaticBody3D" parent="ReferenceObjects"]
-transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5, 45, -55, -260)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 45, -55, -260)
 collision_layer = 1
 
 [node name="MoonModel" parent="ReferenceObjects/Moon09" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.5, 0.5, 0.5)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon09"]
 shape = SubResource("SphereShape3D_moon")
@@ -219,31 +217,34 @@ collision_layer = 1
 shape = SubResource("BoxShape3D_block_sm")
 
 [node name="Moon11" type="StaticBody3D" parent="ReferenceObjects"]
-transform = Transform3D(0.32, 0, 0, 0, 0.32, 0, 0, 0, 0.32, 75, 10, 80)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 75, 10, 80)
 collision_layer = 1
 
 [node name="MoonModel" parent="ReferenceObjects/Moon11" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.32, 0.32, 0.32)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon11"]
 shape = SubResource("SphereShape3D_moon")
 
 [node name="Moon12" type="StaticBody3D" parent="ReferenceObjects"]
-transform = Transform3D(0.42, 0, 0, 0, 0.42, 0, 0, 0, 0.42, -110, -25, 95)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -110, -25, 95)
 collision_layer = 1
 
 [node name="MoonModel" parent="ReferenceObjects/Moon12" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.42, 0.42, 0.42)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon12"]
 shape = SubResource("SphereShape3D_moon")
 
 [node name="Moon13" type="StaticBody3D" parent="ReferenceObjects"]
-transform = Transform3D(0.55, 0, 0, 0, 0.55, 0, 0, 0, 0.55, 160, -12, -25)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 160, -12, -25)
 collision_layer = 1
 
 [node name="MoonModel" parent="ReferenceObjects/Moon13" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.55, 0.55, 0.55)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon13"]
 shape = SubResource("SphereShape3D_moon")
@@ -269,21 +270,23 @@ collision_layer = 1
 shape = SubResource("BoxShape3D_block_sm")
 
 [node name="Moon16" type="StaticBody3D" parent="ReferenceObjects"]
-transform = Transform3D(0.25, 0, 0, 0, 0.25, 0, 0, 0, 0.25, -40, 75, -190)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -40, 75, -190)
 collision_layer = 1
 
 [node name="MoonModel" parent="ReferenceObjects/Moon16" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.25, 0.25, 0.25)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon16"]
 shape = SubResource("SphereShape3D_moon")
 
 [node name="Moon17" type="StaticBody3D" parent="ReferenceObjects"]
-transform = Transform3D(0.45, 0, 0, 0, 0.45, 0, 0, 0, 0.45, 145, 65, 160)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 145, 65, 160)
 collision_layer = 1
 
 [node name="MoonModel" parent="ReferenceObjects/Moon17" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.45, 0.45, 0.45)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/Moon17"]
 shape = SubResource("SphereShape3D_moon")
@@ -322,18 +325,18 @@ shape = SubResource("SphereShape3D_moon")
 
 [node name="Moon02" type="StaticBody3D" parent="Landmarks/CelestialBodies"]
 position = Vector3(190, -40, -450)
-scale = Vector3(0.65, 0.65, 0.65)
 collision_layer = 1
 
 [node name="MoonModel" parent="Landmarks/CelestialBodies/Moon02" instance=ExtResource("9_moon_model")]
 position = Vector3(0, -37.6, 0)
+scale = Vector3(0.65, 0.65, 0.65)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Landmarks/CelestialBodies/Moon02"]
 shape = SubResource("SphereShape3D_moon")
 
 [node name="RaceCourse" type="Node3D" parent="Landmarks"]
 
-[node name="Gate01" parent="Landmarks/RaceCourse" instance=ExtResource("11_fpv_gate_small")]
+[node name="Gate01" parent="Landmarks/RaceCourse" instance=ExtResource("12_fpv_gate_medium")]
 position = Vector3(0, 0, -35)
 
 [node name="Gate02" parent="Landmarks/RaceCourse" instance=ExtResource("12_fpv_gate_medium")]
@@ -387,8 +390,7 @@ gate_type = 2
 
 [node name="FlightHUD" parent="." instance=ExtResource("3_flighthud_scene")]
 
-[node name="PauseOverlay" parent="." instance=ExtResource("6_pause_overlay") node_paths=PackedStringArray("flight_rig")]
-flight_rig = NodePath("../PCRig")
+[node name="PauseOverlay" parent="." instance=ExtResource("6_pause_overlay")]
 
 [node name="TargetDummies" type="Node3D" parent="."]
 

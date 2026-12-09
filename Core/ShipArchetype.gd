@@ -10,6 +10,7 @@ var turn_multiplier: float
 var speed_multiplier: float
 var max_hull: float
 var max_shield: float
+var max_missiles: int
 
 
 func _init(
@@ -21,7 +22,8 @@ func _init(
 	p_turn_multiplier: float,
 	p_speed_multiplier: float,
 	p_max_hull: float,
-	p_max_shield: float
+	p_max_shield: float,
+	p_max_missiles: int
 ) -> void:
 	display_name = p_display_name
 	role_description = p_role_description
@@ -32,3 +34,4 @@ func _init(
 	speed_multiplier = p_speed_multiplier
 	max_hull = p_max_hull
 	max_shield = p_max_shield
+	max_missiles = p_max_missiles

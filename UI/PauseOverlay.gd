@@ -24,6 +24,11 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _is_match_lobby_visible():
+		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause_menu"):
+			get_viewport().set_input_as_handled()
+		return
+
 	if event.is_action_pressed("ui_cancel") and pause_panel.visible:
 		if settings_menu.visible:
 			settings_menu.close()
@@ -70,9 +75,9 @@ func _get_vertical_focus_neighbor(
 ) -> Control:
 	var current: Control = controls[control_index]
 	var current_parent: Node = current.get_parent()
-	for offset: int in range(1, controls.size()):
+	for focus_offset: int in range(1, controls.size()):
 		var candidate_index: int = (
-			control_index + direction * offset + controls.size()
+			control_index + direction * focus_offset + controls.size()
 		) % controls.size()
 		var candidate: Control = controls[candidate_index]
 		if current_parent is HBoxContainer and candidate.get_parent() == current_parent:
@@ -87,15 +92,15 @@ func _set_horizontal_focus_neighbors(control_index: int, controls: Array[Control
 	if not (current_parent is HBoxContainer):
 		return
 
-	for offset: int in range(1, controls.size()):
-		var left_index: int = (control_index - offset + controls.size()) % controls.size()
+	for focus_offset: int in range(1, controls.size()):
+		var left_index: int = (control_index - focus_offset + controls.size()) % controls.size()
 		var left: Control = controls[left_index]
 		if left.get_parent() == current_parent:
 			current.focus_neighbor_left = current.get_path_to(left)
 			break
 
-	for offset: int in range(1, controls.size()):
-		var right_index: int = (control_index + offset) % controls.size()
+	for focus_offset: int in range(1, controls.size()):
+		var right_index: int = (control_index + focus_offset) % controls.size()
 		var right: Control = controls[right_index]
 		if right.get_parent() == current_parent:
 			current.focus_neighbor_right = current.get_path_to(right)
@@ -115,6 +120,8 @@ func _resume_game() -> void:
 
 
 func _set_paused(paused: bool) -> void:
+	if paused and _is_match_lobby_visible():
+		return
 	var pause_scene_tree: bool = paused and not multiplayer.has_multiplayer_peer()
 	get_tree().paused = pause_scene_tree
 	pause_panel.visible = paused
@@ -126,14 +133,43 @@ func _set_paused(paused: bool) -> void:
 	if paused:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		resume_button.grab_focus()
-	elif is_instance_valid(flight_rig) and flight_rig.mouse_flight_enabled:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	else:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_release_flight_ui_focus()
+		if is_instance_valid(flight_rig) and flight_rig.mouse_flight_enabled:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		else:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _release_flight_ui_focus() -> void:
+	var current_scene: Node = get_tree().current_scene
+	if current_scene == null:
+		return
+	var flight_hud: FlightHUD = current_scene.find_child(
+		"FlightHUD",
+		true,
+		false
+	) as FlightHUD
+	if is_instance_valid(flight_hud):
+		flight_hud.release_flight_ui_focus()
+	else:
+		get_viewport().gui_release_focus()
 
 
 func is_menu_open() -> bool:
 	return pause_panel.visible or settings_menu.visible
+
+
+func _is_match_lobby_visible() -> bool:
+	var current_scene: Node = get_tree().current_scene
+	if current_scene == null:
+		return false
+	var lobby_overlay: MatchLobbyOverlay = current_scene.find_child(
+		"MatchLobbyOverlay",
+		true,
+		false
+	) as MatchLobbyOverlay
+	return lobby_overlay != null and lobby_overlay.visible
 
 
 func _return_to_lobby() -> void:

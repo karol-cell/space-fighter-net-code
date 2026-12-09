@@ -33,6 +33,7 @@ func _initialize_steam() -> void:
 	# Status 0 (STEAM_API_INIT_RESULT_OK) means success
 	var status: int = init_dict.get("status", -1)
 	if status == 0:
+		Steam.initRelayNetworkAccess()
 		is_steam_running = true
 		steam_id = Steam.getSteamID()
 		steam_username = Steam.getPersonaName()
