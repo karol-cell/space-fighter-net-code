@@ -59,10 +59,21 @@ var _gate_effect_tween: Tween = null
 var _side_marker_materials: Array[StandardMaterial3D] = []
 var _side_marker_scale_factor: float = 1.0
 
+static var _shared_portal_shader: Shader = null
+static var _shared_portal_quad_mesh: QuadMesh = null
+static var _shared_beacon_mesh: SphereMesh = null
+static var _shared_frame_material: StandardMaterial3D = null
+
 
 func _ready() -> void:
-	body_entered.connect(_on_body_entered)
-	area_entered.connect(_on_area_entered)
+	if not Engine.is_editor_hint():
+		collision_layer = 0
+		collision_mask = 2
+		set_deferred("monitorable", false)
+		body_entered.connect(_on_body_entered)
+		area_entered.connect(_on_area_entered)
+	else:
+		set_physics_process(false)
 	_apply_gate_size()
 	_create_side_rim_markers()
 	_update_gate_color()
@@ -78,7 +89,7 @@ func _apply_gate_size() -> void:
 	var scale_factor: float = GATE_SCALE_FACTORS[size_index]
 	_side_marker_scale_factor = scale_factor
 	var gate_model: Node3D = get_node_or_null("GateModel") as Node3D
-	var neon_ring: Node3D = get_node_or_null("InnerNeonRing") as Node3D
+	var neon_ring: MeshInstance3D = get_node_or_null("InnerNeonRing") as MeshInstance3D
 	var trigger: CollisionShape3D = get_node_or_null("CollisionShape3D") as CollisionShape3D
 	var rim_colliders: Node3D = get_node_or_null("RimColliders") as Node3D
 	if gate_model == null or neon_ring == null or trigger == null or rim_colliders == null:
@@ -89,9 +100,10 @@ func _apply_gate_size() -> void:
 		return
 
 	gate_model.scale = Vector3.ONE * (BASE_MODEL_SCALE * scale_factor)
-	var radial_disc: QuadMesh = QuadMesh.new()
-	radial_disc.size = Vector2.ONE * (BASE_TRIGGER_RADIUS * 2.0 * 1.22)
-	neon_ring.mesh = radial_disc
+	if _shared_portal_quad_mesh == null:
+		_shared_portal_quad_mesh = QuadMesh.new()
+		_shared_portal_quad_mesh.size = Vector2.ONE * (BASE_TRIGGER_RADIUS * 2.0 * 1.22)
+	neon_ring.mesh = _shared_portal_quad_mesh
 	neon_ring.rotation_degrees = Vector3.ZERO
 	neon_ring.scale = Vector3.ONE * scale_factor
 	rim_colliders.scale = Vector3.ONE * scale_factor
@@ -107,16 +119,16 @@ func _apply_gate_size() -> void:
 func _create_side_rim_markers() -> void:
 	if not _side_marker_materials.is_empty():
 		return
+	if _shared_beacon_mesh == null:
+		_shared_beacon_mesh = SphereMesh.new()
+		_shared_beacon_mesh.radius = 0.72
+		_shared_beacon_mesh.height = 1.44
+		_shared_beacon_mesh.radial_segments = 12
+		_shared_beacon_mesh.rings = 8
 	for marker_name: String in ["LeftStateBeacon", "RightStateBeacon"]:
-		var beacon_mesh: SphereMesh = SphereMesh.new()
-		beacon_mesh.radius = 0.72
-		beacon_mesh.height = 1.44
-		beacon_mesh.radial_segments = 12
-		beacon_mesh.rings = 8
-
 		var beacon: MeshInstance3D = MeshInstance3D.new()
 		beacon.name = marker_name
-		beacon.mesh = beacon_mesh
+		beacon.mesh = _shared_beacon_mesh
 		beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var beacon_material: StandardMaterial3D = StandardMaterial3D.new()
 		beacon_material.metallic = 0.1
@@ -177,6 +189,8 @@ func _is_powerup_gate() -> bool:
 
 func set_gate_active(active: bool) -> void:
 	is_gate_active = active
+	if not Engine.is_editor_hint():
+		set_deferred("monitoring", active)
 	var beacon_color: Color = _get_gate_function_color()
 	for beacon_material: StandardMaterial3D in _side_marker_materials:
 		beacon_material.albedo_color = beacon_color if active else beacon_color.darkened(0.78)
@@ -240,6 +254,8 @@ func _receive_powerup_gate_state(active: bool, remaining_seconds: float) -> void
 
 
 func _physics_process(delta: float) -> void:
+	if Engine.is_editor_hint():
+		return
 	if cooldown_remaining > 0.0 and _is_powerup_cooldown_authority():
 		cooldown_remaining = maxf(0.0, cooldown_remaining - delta)
 		if cooldown_remaining <= 0.0:
@@ -248,24 +264,38 @@ func _physics_process(delta: float) -> void:
 			else:
 				_sync_powerup_gate_state(true)
 
+	if not is_gate_active:
+		if not _plane_prev_z.is_empty():
+			_plane_prev_z.clear()
+		return
+
 	var ships: Array[Node] = get_tree().get_nodes_in_group("base_ship")
+	if ships.is_empty():
+		return
+	var gate_pos: Vector3 = global_position
+	var max_track_dist: float = gate_inner_radius + 48.0
+	var max_track_dist_sq: float = max_track_dist * max_track_dist
+
 	for ship_value: Node in ships:
 		var ship: BaseShip = ship_value as BaseShip
 		if ship == null or not is_instance_valid(ship):
 			continue
+		var ship_id: int = ship.get_instance_id()
 		if ship.is_dead:
-			_plane_prev_z.erase(ship.get_instance_id())
+			_plane_prev_z.erase(ship_id)
+			continue
+		if gate_pos.distance_squared_to(ship.global_position) > max_track_dist_sq:
+			_plane_prev_z.erase(ship_id)
 			continue
 
 		var local_position: Vector3 = to_local(ship.global_position)
-		var ship_id: int = ship.get_instance_id()
 		var curr_z: float = local_position.z
 		var prev_z: float = _plane_prev_z.get(ship_id, curr_z)
 		_plane_prev_z[ship_id] = curr_z
 
 		if prev_z * curr_z >= 0.0:
 			continue
-		if Vector2(local_position.x, local_position.y).length() > gate_inner_radius:
+		if Vector2(local_position.x, local_position.y).length_squared() > gate_inner_radius * gate_inner_radius:
 			continue
 		_try_pass_through(ship, true)
 
@@ -280,10 +310,11 @@ func _update_gate_color() -> void:
 
 	var portal_material: ShaderMaterial = neon_ring.material_override as ShaderMaterial
 	if portal_material == null:
-		var portal_shader: Shader = Shader.new()
-		portal_shader.code = INNER_PORTAL_SHADER
+		if _shared_portal_shader == null:
+			_shared_portal_shader = Shader.new()
+			_shared_portal_shader.code = INNER_PORTAL_SHADER
 		portal_material = ShaderMaterial.new()
-		portal_material.shader = portal_shader
+		portal_material.shader = _shared_portal_shader
 		neon_ring.material_override = portal_material
 	var gate_color: Color = _get_gate_function_color()
 	if gate_type == GateType.PATH and gate_size != GateSize.CHECKPOINT:
@@ -294,12 +325,13 @@ func _update_gate_color() -> void:
 
 
 func _apply_frame_material() -> void:
-	var frame_material: StandardMaterial3D = StandardMaterial3D.new()
-	frame_material.albedo_texture = null
-	frame_material.vertex_color_use_as_albedo = false
-	frame_material.albedo_color = Color(0.38, 0.42, 0.50)
-	frame_material.metallic = 0.75
-	frame_material.roughness = 0.28
+	if _shared_frame_material == null:
+		_shared_frame_material = StandardMaterial3D.new()
+		_shared_frame_material.albedo_texture = null
+		_shared_frame_material.vertex_color_use_as_albedo = false
+		_shared_frame_material.albedo_color = Color(0.38, 0.42, 0.50)
+		_shared_frame_material.metallic = 0.75
+		_shared_frame_material.roughness = 0.28
 
 	var frame_root: Node3D = get_node_or_null("GateModel") as Node3D
 	if frame_root == null:
@@ -307,7 +339,7 @@ func _apply_frame_material() -> void:
 	for mesh_value: Node in frame_root.find_children("*", "MeshInstance3D", true, false):
 		var mesh_instance: MeshInstance3D = mesh_value as MeshInstance3D
 		if mesh_instance:
-			mesh_instance.material_override = frame_material
+			mesh_instance.material_override = _shared_frame_material
 
 
 func _on_body_entered(body: Node3D) -> void:
