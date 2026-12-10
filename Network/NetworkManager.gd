@@ -22,6 +22,7 @@ var _peer_ship_indices: Dictionary[int, int] = {}
 var player_ready_states: Dictionary[int, bool] = {}
 var pending_ship_requests: Dictionary = {}
 var active_arena_peers: Dictionary = {}
+var _cached_ships_by_peer: Dictionary[int, BaseShip] = {}
 
 
 func _ready() -> void:
@@ -148,7 +149,6 @@ func _on_steam_lobby_created(lobby_id: int) -> void:
 
 func _on_steam_lobby_joined(lobby_id: int, host_steam_id: int) -> void:
 	if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
-		# Host already initialized peer in _on_steam_lobby_created
 		return
 
 	var steam_peer := SteamMultiplayerPeer.new()
@@ -182,6 +182,7 @@ func disconnect_from_game() -> void:
 	player_ready_states.clear()
 	pending_ship_requests.clear()
 	active_arena_peers.clear()
+	_cached_ships_by_peer.clear()
 	print("NetworkManager: Disconnected from game.")
 
 
@@ -247,6 +248,10 @@ func fulfill_pending_ship_requests() -> void:
 func register_arena_peer(peer_id: int) -> void:
 	if multiplayer.has_multiplayer_peer() and multiplayer.is_server() and peer_id > 0:
 		active_arena_peers[peer_id] = true
+		for ship_value: Node in get_tree().get_nodes_in_group("base_ship"):
+			var ship: BaseShip = ship_value as BaseShip
+			if is_instance_valid(ship):
+				ship.mark_combat_state_dirty()
 
 
 func unregister_arena_peer(peer_id: int) -> void:
@@ -283,6 +288,8 @@ func send_ship_snapshot(
 
 func broadcast_ship_snapshot(ship: BaseShip) -> void:
 	if ship == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	if active_arena_peers.is_empty():
 		return
 	for peer_id_value: Variant in active_arena_peers.keys():
 		var peer_id: int = int(peer_id_value)
@@ -405,6 +412,8 @@ func replicate_ship_state(
 	shield: float,
 	dead: bool
 ) -> void:
+	if active_arena_peers.is_empty():
+		return
 	if (
 		ship == null
 		or ship.owner_peer_id <= 0
@@ -455,6 +464,26 @@ func _receive_ship_state(
 		print("[SteamNet] Ship state received without an active TestArena.")
 
 
+func _resolve_player_ship(peer_id: int) -> BaseShip:
+	var cached_ship: BaseShip = _cached_ships_by_peer.get(peer_id) as BaseShip
+	if (
+		is_instance_valid(cached_ship)
+		and cached_ship.is_inside_tree()
+		and cached_ship.owner_peer_id == peer_id
+	):
+		return cached_ship
+	var current_scene: Node = get_tree().current_scene
+	if current_scene == null:
+		return null
+	var ship: BaseShip = current_scene.get_node_or_null("Ships/Ship_%d" % peer_id) as BaseShip
+	if ship == null:
+		ship = current_scene.find_child("Ship_%d" % peer_id, true, false) as BaseShip
+	if ship != null and ship.owner_peer_id == peer_id:
+		_cached_ships_by_peer[peer_id] = ship
+		return ship
+	return null
+
+
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func submit_ship_input(
 	owner_peer_id: int,
@@ -470,15 +499,8 @@ func submit_ship_input(
 	if sender_id != owner_peer_id:
 		return
 
-	var current_scene: Node = get_tree().current_scene
-	if current_scene == null:
-		return
-	var ship: BaseShip = current_scene.find_child(
-		"Ship_%d" % owner_peer_id,
-		true,
-		false
-	) as BaseShip
-	if ship == null or ship.owner_peer_id != owner_peer_id:
+	var ship: BaseShip = _resolve_player_ship(owner_peer_id)
+	if ship == null:
 		return
 
 	ship.throttle_input = clampf(throttle, -1.0, 1.0)
@@ -500,15 +522,8 @@ func submit_ship_weapon_mode(owner_peer_id: int, missile_mode: bool) -> void:
 	if sender_id != owner_peer_id:
 		return
 
-	var current_scene: Node = get_tree().current_scene
-	if current_scene == null:
-		return
-	var ship: BaseShip = current_scene.find_child(
-		"Ship_%d" % owner_peer_id,
-		true,
-		false
-	) as BaseShip
-	if ship == null or ship.owner_peer_id != owner_peer_id:
+	var ship: BaseShip = _resolve_player_ship(owner_peer_id)
+	if ship == null:
 		return
 	ship.set_missile_mode(missile_mode)
 
@@ -588,6 +603,7 @@ func _on_peer_disconnected(id: int) -> void:
 	pending_ship_requests.erase(id)
 	active_arena_peers.erase(id)
 	_peer_ship_indices.erase(id)
+	_cached_ships_by_peer.erase(id)
 	if multiplayer.is_server():
 		if player_scores.has(id):
 			player_scores.erase(id)

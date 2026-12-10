@@ -37,15 +37,21 @@ var _controls_paused: bool = false
 var _missile_mode_selected: bool = false
 var _shake_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _is_local_player: bool = false
+var _connected_joypads: Array[int] = []
+var _cached_scene: Node = null
+var _cached_lobby_overlay: MatchLobbyOverlay = null
+var _cached_pause_overlay: PauseOverlay = null
 
 const MOUSE_STICK_RADIUS: float = 180.0
 
 
 func _ready() -> void:
 	_shake_rng.randomize()
-	var connected_joypads: Array[int] = Input.get_connected_joypads()
-	if not connected_joypads.is_empty():
-		print("[PCRig] Detected joypad(s): %s" % connected_joypads)
+	_connected_joypads = Input.get_connected_joypads()
+	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
+		Input.joy_connection_changed.connect(_on_joy_connection_changed)
+	if not _connected_joypads.is_empty():
+		print("[PCRig] Detected joypad(s): %s" % str(_connected_joypads))
 	_apply_settings()
 	SettingsManager.settings_changed.connect(_apply_settings)
 	if start_mouse_captured or mouse_flight_enabled:
@@ -167,9 +173,9 @@ func _apply_test_damage() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if _controls_paused or _is_menu_open():
+	if not _is_local_player or _controls_paused:
 		return
-	if not _is_local_player:
+	if _is_menu_open():
 		return
 	if (
 		multiplayer.has_multiplayer_peer()
@@ -413,19 +419,28 @@ func _dispatch_control_input(
 		target_ship.is_missile_mode = missile_mode
 
 
+func _on_joy_connection_changed(_device_id: int, _connected: bool) -> void:
+	_connected_joypads = Input.get_connected_joypads()
+
+
 func _is_menu_open() -> bool:
 	var current_scene: Node = get_tree().current_scene
 	if current_scene == null:
 		return false
-	var lobby_overlay: MatchLobbyOverlay = current_scene.find_child(
-		"MatchLobbyOverlay",
-		true,
-		false
-	) as MatchLobbyOverlay
-	if lobby_overlay != null and lobby_overlay.visible:
+	if current_scene != _cached_scene:
+		_cached_scene = current_scene
+		_cached_lobby_overlay = current_scene.get_node_or_null("MatchLobbyOverlay") as MatchLobbyOverlay
+		if _cached_lobby_overlay == null:
+			_cached_lobby_overlay = current_scene.find_child("MatchLobbyOverlay", true, false) as MatchLobbyOverlay
+		_cached_pause_overlay = current_scene.get_node_or_null("PauseOverlay") as PauseOverlay
+		if _cached_pause_overlay == null:
+			_cached_pause_overlay = current_scene.find_child("PauseOverlay", true, false) as PauseOverlay
+	elif _cached_lobby_overlay == null:
+		_cached_lobby_overlay = current_scene.get_node_or_null("MatchLobbyOverlay") as MatchLobbyOverlay
+
+	if is_instance_valid(_cached_lobby_overlay) and _cached_lobby_overlay.visible:
 		return true
-	var pause_overlay: PauseOverlay = current_scene.find_child("PauseOverlay", true, false) as PauseOverlay
-	return pause_overlay != null and pause_overlay.is_menu_open()
+	return is_instance_valid(_cached_pause_overlay) and _cached_pause_overlay.is_menu_open()
 
 
 func _is_key_pressed(key_event: InputEventKey, key_code: Key) -> bool:
@@ -483,6 +498,8 @@ func _get_gamepad_rotation_input() -> Vector3:
 
 
 func _get_bound_gamepad_axis(negative_action: String, positive_action: String) -> float:
+	if _connected_joypads.is_empty():
+		return 0.0
 	var negative_event: InputEvent = SettingsManager.get_action_controller_binding_event(
 		negative_action
 	)
@@ -500,8 +517,7 @@ func _get_bound_gamepad_axis(negative_action: String, positive_action: String) -
 		return 0.0
 
 	var strongest_input: float = 0.0
-	var connected_joypads: Array[int] = Input.get_connected_joypads()
-	for device_id: int in connected_joypads:
+	for device_id: int in _connected_joypads:
 		var axis_value: float = Input.get_joy_axis(
 			device_id,
 			positive_motion.axis

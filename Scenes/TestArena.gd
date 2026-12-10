@@ -25,8 +25,8 @@ var _local_route_index: int = 0
 var _race_start_msec: int = 0
 var _local_player_finished: bool = false
 var _race_gameplay_ready: bool = false
-var _race_finished_peers: Array[int] = [] # Track who finished
-var _race_standings: Array[Dictionary] = [] # Ordered: {peer_id, time, placement}
+var _race_finished_peers: Array[int] = []
+var _race_standings: Array[Dictionary] = []
 var _overview_camera: Camera3D
 var _overview_pivot: Node3D
 var _is_in_lobby: bool = true
@@ -69,6 +69,7 @@ var _full_sync_request_pending: bool = false
 var _full_sync_retry_timer: float = 0.0
 var _arena_setup_complete: bool = false
 var _pending_ship_snapshots: Array[Callable] = []
+
 
 func _ready() -> void:
 	_setup_overview_camera()
@@ -152,6 +153,8 @@ func _initialize_arena(seed_value: int, game_mode_value: int) -> void:
 	_arena_generation_started = true
 	match_seed = seed_value
 	active_game_mode = game_mode_value
+	_configure_celestial_lighting()
+
 	match active_game_mode:
 		SettingsManager.GameMode.TEST_ENVIRONMENT:
 			SettingsManager.selected_game_mode = SettingsManager.GameMode.TEST_ENVIRONMENT
@@ -169,7 +172,6 @@ func _initialize_arena(seed_value: int, game_mode_value: int) -> void:
 		SettingsManager.GameMode.RACE:
 			SettingsManager.selected_game_mode = SettingsManager.GameMode.RACE
 
-	_configure_celestial_lighting()
 	_clear_static_placeholders()
 	_generated_arena = Node3D.new()
 	_generated_arena.name = "GeneratedArena"
@@ -246,10 +248,9 @@ func _setup_overview_camera() -> void:
 	_overview_camera.name = "LiveMapOverviewCamera"
 	_overview_pivot.add_child(_overview_camera)
 
-	# Position high above center
-	_overview_camera.position = Vector3(0, 180, 280)
+	_overview_camera.position = Vector3(0.0, 180.0, 280.0)
 	_overview_camera.look_at(Vector3.ZERO)
-	_overview_camera.current = true # Start with overview
+	_overview_camera.current = true
 
 
 func _create_lobby_overlay() -> void:
@@ -309,7 +310,7 @@ func _stop_countdown() -> void:
 
 
 func _process(delta: float) -> void:
-	if _overview_pivot != null:
+	if _overview_pivot != null and (_is_in_lobby or _is_awaiting_respawn):
 		_overview_pivot.rotate_y(0.05 * delta)
 
 	if _race_countdown_go_timer > 0.0:
@@ -444,6 +445,7 @@ func _exit_tree() -> void:
 		return
 	for peer_id_value: Variant in _arena_ready_peer_ids.keys():
 		NetworkManager.unregister_arena_peer(int(peer_id_value))
+
 
 func _spawn_ship(peer_id: int) -> void:
 	if _is_in_lobby or (multiplayer.has_multiplayer_peer() and not multiplayer.is_server()):
@@ -779,7 +781,7 @@ func request_respawn_with_ship(ship_index: int) -> void:
 func _on_ship_destroyed(ship: BaseShip, _attacker_id: int) -> void:
 	if ship == local_ship:
 		if active_game_mode == SettingsManager.GameMode.RACE:
-			return # Race handles its own auto-respawn
+			return
 		handle_peer_ship_destroyed(ship.owner_peer_id)
 
 
@@ -881,12 +883,11 @@ func _try_initialize_local_gameplay() -> void:
 	if not _arena_generated or not is_instance_valid(local_ship):
 		return
 
-	# Only launch if not in lobby
 	if _is_in_lobby:
 		flight_hud.visible = false
 		_overview_camera.current = true
 		if is_instance_valid(local_ship):
-			local_ship.set_as_local_player(true) # Bind for HUD but keep camera on overview
+			local_ship.set_as_local_player(true)
 			_overview_camera.make_current()
 		return
 
@@ -974,6 +975,19 @@ func _is_local_ship_owner(ship: BaseShip) -> bool:
 
 
 func _configure_celestial_lighting() -> void:
+	var world_env: WorldEnvironment = get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if world_env != null and world_env.environment != null:
+		var env: Environment = world_env.environment
+		env.sdfgi_enabled = false
+		env.ssr_enabled = false
+		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+		env.ambient_light_energy = 0.35
+
+	var reflection_probe: ReflectionProbe = get_node_or_null("ReflectionProbe") as ReflectionProbe
+	if reflection_probe != null:
+		reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+		reflection_probe.visible = false
+
 	var sun: Node3D = get_node_or_null("Landmarks/CelestialBodies/Sun") as Node3D
 	var directional_light: DirectionalLight3D = get_node_or_null(
 		"DirectionalLight3D"
@@ -990,14 +1004,17 @@ func _configure_celestial_lighting() -> void:
 	var sun_meshes: Array[Node] = sun.find_children("*", "MeshInstance3D", true, false)
 	for sun_mesh_value: Node in sun_meshes:
 		var sun_mesh: MeshInstance3D = sun_mesh_value as MeshInstance3D
-		sun_mesh.material_override = solar_material
-		sun_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if sun_mesh != null:
+			sun_mesh.material_override = solar_material
+			sun_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	directional_light.global_position = sun.global_position
 	directional_light.light_energy = 3.0
 	directional_light.light_color = Color(1.0, 0.96, 0.9)
 	directional_light.shadow_enabled = true
-	directional_light.directional_shadow_max_distance = 2500.0
+	directional_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	directional_light.directional_shadow_max_distance = 550.0
+	directional_light.directional_shadow_fade_start = 0.8
 	directional_light.look_at(Vector3.ZERO, Vector3.UP)
 
 
@@ -1132,7 +1149,7 @@ func _position_ship_for_race(ship: BaseShip) -> void:
 		return
 	var spawn_slot: int = _get_spawn_slot(ship.owner_peer_id)
 	var spawn_index: int = posmod(spawn_slot, spawn_transforms.size())
-	var spawn_transform: Transform3D = spawn_transforms[spawn_index]
+	var _spawn_transform: Transform3D = spawn_transforms[spawn_index]
 	var route_value: Array = _player_routes.get(ship.owner_peer_id, [])
 	var first_gate: FPVGate = route_value[0] as FPVGate if not route_value.is_empty() else null
 	ship.global_transform = _get_race_start_transform(ship.owner_peer_id)
@@ -1687,7 +1704,6 @@ func _finish_race() -> void:
 	var elapsed_seconds: float = float(Time.get_ticks_msec() - _race_start_msec) / 1000.0
 	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
 		_submit_race_finish.rpc_id(1, local_peer_id, elapsed_seconds)
-		# Local prediction of finish
 		var flight_rig: PCRig = get_node_or_null("PCRig_%d" % local_peer_id) as PCRig
 		if flight_rig != null:
 			flight_rig.set_controls_paused(true)
@@ -1721,7 +1737,6 @@ func _record_race_finish(peer_id: int, elapsed_seconds: float) -> void:
 	if multiplayer.has_multiplayer_peer():
 		_sync_race_finish.rpc(peer_id, elapsed_seconds, placement)
 
-		# Check if all participants finished
 		var all_finished: bool = true
 		for peer_id_value: Variant in _arena_ready_peer_ids.keys():
 			var p_id: int = int(peer_id_value)
@@ -1743,7 +1758,6 @@ func _sync_race_finish(peer_id: int, elapsed_seconds: float, placement: int) -> 
 		"time": elapsed_seconds,
 		"placement": placement
 	}
-	# Add to standings if not already there
 	var exists: bool = false
 	for entry: Dictionary in _race_standings:
 		if entry["peer_id"] == peer_id:
