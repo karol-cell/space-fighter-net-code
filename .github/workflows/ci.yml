@@ -1,0 +1,160 @@
+name: CI (Godot 4.7.2)
+
+on:
+  pull_request:
+    branches:
+      - beta
+  workflow_dispatch:
+    inputs:
+      export_windows:
+        description: "Eksportuj build Windows Desktop (.exe)"
+        required: false
+        type: boolean
+        default: true
+      export_preset:
+        description: "Nazwa presetu z export_presets.cfg"
+        required: false
+        type: string
+        default: "Windows Desktop"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.7.2"
+  GODOT_STATUS: "stable"
+  WINDOWS_PRESET: "Windows Desktop"
+  OUTPUT_EXE: "SpaceFighter_NetCode.exe"
+
+jobs:
+  validate:
+    name: Walidacja headless (PR -> beta)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repozytorium
+        uses: actions/checkout@v4
+
+      - name: Cache binarki Godot
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot-bin
+          key: godot-linux-${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}
+
+      - name: Pobierz Godot ${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/godot-bin
+          URL="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-${GODOT_STATUS}/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64.zip"
+          curl -fSL "$URL" -o /tmp/godot.zip
+          unzip -q -o /tmp/godot.zip -d /tmp/godot-bin
+          mv "/tmp/godot-bin/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64" /tmp/godot-bin/godot
+          chmod +x /tmp/godot-bin/godot
+          rm -f /tmp/godot.zip
+
+      - name: Dodaj Godot do PATH
+        run: echo "/tmp/godot-bin" >> "$GITHUB_PATH"
+
+      - name: Weryfikacja wersji
+        run: godot --version
+
+      - name: Import zasobow i cache class_name
+        run: |
+          set -o pipefail
+          timeout 240 godot --headless --path . --import 2>&1 | tee godot_import.log
+
+      - name: Walidacja uruchomienia i bledow skryptow (headless)
+        run: |
+          set -o pipefail
+          timeout 120 godot --headless --path . --quit 2>&1 | tee godot_validate.log
+
+          if grep -E "Parse Error:|SCRIPT ERROR:|ERROR: Failed to load script|ERROR: Cannot open file 'res://|ERROR: No loader found for resource" godot_import.log godot_validate.log; then
+            echo "::error::Wykryto bledy parsowania GDScript lub brakujace/nieprawidlowe zasoby (sprawdz m.in. wielkosc liter w sciezkach res://)."
+            exit 1
+          fi
+
+      - name: Zapisz logi w razie bledu
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: godot-validation-logs
+          path: |
+            godot_import.log
+            godot_validate.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+  export-windows:
+    name: Eksport Windows Desktop (reczny)
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && inputs.export_windows == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repozytorium
+        uses: actions/checkout@v4
+
+      - name: Cache binarki Godot
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot-bin
+          key: godot-linux-${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}
+
+      - name: Pobierz Godot ${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/godot-bin
+          URL="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-${GODOT_STATUS}/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64.zip"
+          curl -fSL "$URL" -o /tmp/godot.zip
+          unzip -q -o /tmp/godot.zip -d /tmp/godot-bin
+          mv "/tmp/godot-bin/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64" /tmp/godot-bin/godot
+          chmod +x /tmp/godot-bin/godot
+          rm -f /tmp/godot.zip
+
+      - name: Dodaj Godot do PATH
+        run: echo "/tmp/godot-bin" >> "$GITHUB_PATH"
+
+      - name: Cache szablonow eksportu Godot
+        id: cache-templates
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.${{ env.GODOT_STATUS }}
+          key: godot-templates-${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}
+
+      - name: Pobierz szablony eksportu ${{ env.GODOT_VERSION }}-${{ env.GODOT_STATUS }}
+        if: steps.cache-templates.outputs.cache-hit != 'true'
+        run: |
+          TEMPLATES_DIR="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_STATUS}"
+          mkdir -p "$TEMPLATES_DIR"
+          URL="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-${GODOT_STATUS}/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_export_templates.tpz"
+          curl -fSL "$URL" -o /tmp/templates.tpz
+          unzip -q -o /tmp/templates.tpz -d /tmp/godot-templates
+          mv /tmp/godot-templates/templates/* "$TEMPLATES_DIR/"
+          rm -rf /tmp/godot-templates /tmp/templates.tpz
+
+      - name: Import zasobow przed eksportem
+        run: timeout 240 godot --headless --path . --import
+
+      - name: Eksportuj Windows Desktop
+        env:
+          PRESET_NAME: ${{ inputs.export_preset || env.WINDOWS_PRESET }}
+        run: |
+          mkdir -p build/windows
+          godot --headless --path . --export-release "$PRESET_NAME" "build/windows/${OUTPUT_EXE}"
+          ls -lh build/windows/
+          test -s "build/windows/${OUTPUT_EXE}"
+
+      - name: Opublikuj artefakt buildu Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpaceFighter_NetCode-Windows
+          path: build/windows/
+          retention-days: 14
