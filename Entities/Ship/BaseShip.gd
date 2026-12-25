@@ -800,6 +800,54 @@ func _ensure_ribbon_trail_node() -> void:
 	scene_root.add_child(_ribbon_mesh_inst)
 
 
+func _apply_ribbon_density_repulsion(delta: float, cell_size: float = 4.2, repulsion_strength: float = 18.0) -> void:
+	var n: int = _ribbon_points.size()
+	if n < 4:
+		return
+	var max_samples: int = mini(n, 72)
+	var start_idx: int = maxi(0, n - max_samples)
+	var grid: Dictionary = {}
+	var inv_cell: float = 1.0 / maxf(cell_size, 0.5)
+	for i: int in range(start_idx, n):
+		var p: Vector3 = _ribbon_points[i]
+		var key: Vector3i = Vector3i(floori(p.x * inv_cell), floori(p.y * inv_cell), floori(p.z * inv_cell))
+		var bucket: Array = grid.get(key, [])
+		bucket.append(i)
+		grid[key] = bucket
+
+	var r_sq: float = cell_size * cell_size
+	for i: int in range(start_idx, n):
+		var pi: Vector3 = _ribbon_points[i]
+		var key: Vector3i = Vector3i(floori(pi.x * inv_cell), floori(pi.y * inv_cell), floori(pi.z * inv_cell))
+		var push: Vector3 = Vector3.ZERO
+		var checks: int = 0
+		for dx: int in range(-1, 2):
+			for dy: int in range(-1, 2):
+				for dz: int in range(-1, 2):
+					var nkey: Vector3i = Vector3i(key.x + dx, key.y + dy, key.z + dz)
+					if not grid.has(nkey):
+						continue
+					var bucket: Array = grid[nkey]
+					for j_val: Variant in bucket:
+						var j: int = int(j_val)
+						if j == i:
+							continue
+						var diff: Vector3 = pi - _ribbon_points[j]
+						var d2: float = diff.length_squared()
+						if d2 > 0.001 and d2 < r_sq:
+							var d: float = sqrt(d2)
+							push += (diff / d) * (1.0 - d / cell_size)
+						checks += 1
+						if checks >= 14:
+							break
+					if checks >= 14:
+						break
+			if checks >= 14:
+				break
+		if push.length_squared() > 0.0001:
+			_ribbon_points[i] = pi + push.limit_length(cell_size) * repulsion_strength * delta
+
+
 func _update_unified_smoke_ribbon(delta: float, is_emitting: bool, boosting_now: bool, current_spd: float) -> void:
 	if not _is_ultra_unified_trail_enabled() or is_dead:
 		_ribbon_points.clear()
@@ -822,6 +870,7 @@ func _update_unified_smoke_ribbon(delta: float, is_emitting: bool, boosting_now:
 		else (global_position + global_transform.basis.z * 2.1)
 	)
 
+	_apply_ribbon_density_repulsion(delta, 4.4 if boosting_now else 3.6, 22.0 if boosting_now else 12.0)
 	# Age existing ribbon nodes and naturally advect them with ship wake/reverse-thrust physics
 	var ship_pos: Vector3 = global_position
 	var wake_radius: float = 11.5
@@ -1458,22 +1507,28 @@ func _update_damage_vfx() -> void:
 			damage_sparks.emitting = false
 		return
 
-	var hull_ratio: float = current_hull / maxf(max_hull, 1.0)
+	var hull_ratio: float = clampf(current_hull / maxf(max_hull, 1.0), 0.0, 1.0)
 	var particle_budget: float = SettingsManager.get_particle_budget_multiplier()
-	if hull_ratio <= 0.25:
+	var is_potato: bool = SettingsManager.is_potato_particles_enabled()
+	if hull_ratio <= 0.65:
+		var severity: float = clampf((0.65 - hull_ratio) / 0.65, 0.0, 1.0)
+		var smoke_ratio: float = lerpf(0.32, 1.0, pow(severity, 0.72))
+		if is_potato:
+			smoke_ratio *= 0.60
 		if damage_smoke:
 			damage_smoke.emitting = true
-			damage_smoke.amount_ratio = 1.0 * particle_budget
+			damage_smoke.amount_ratio = clampf(smoke_ratio * particle_budget, 0.08, 1.0)
+			var smoke_proc: ParticleProcessMaterial = damage_smoke.process_material as ParticleProcessMaterial
+			if smoke_proc != null:
+				var scale_boost: float = lerpf(1.0, 2.35, severity)
+				smoke_proc.scale_min = 0.75 * scale_boost
+				smoke_proc.scale_max = 1.95 * scale_boost
+				smoke_proc.color = Color(0.72, 0.70, 0.70, 1.0).lerp(Color(0.14, 0.12, 0.12, 1.0), severity)
 		if damage_sparks:
-			damage_sparks.emitting = true
-			damage_sparks.amount_ratio = 1.0 * particle_budget
-	elif hull_ratio <= 0.50:
-		if damage_smoke:
-			damage_smoke.emitting = true
-			damage_smoke.amount_ratio = 0.45 * particle_budget
-		if damage_sparks:
-			damage_sparks.emitting = true
-			damage_sparks.amount_ratio = 0.3 * particle_budget
+			var show_sparks: bool = hull_ratio <= 0.50
+			damage_sparks.emitting = show_sparks
+			if show_sparks:
+				damage_sparks.amount_ratio = clampf(lerpf(0.3, 1.0, severity) * particle_budget, 0.05, 1.0)
 	else:
 		if damage_smoke:
 			damage_smoke.emitting = false
@@ -1579,30 +1634,59 @@ func _update_engine_vfx(delta: float) -> void:
 	# When flying backwards while thrusting/boosting, match exhaust velocity to reverse slip so a cloud builds behind the ship and wraps around the hull
 	var reversing_into_plume: bool = reverse_slip_speed > 2.5 and (boosting_now or forward_throttle > 0.05)
 
+	var sharp_turn_slip: float = get_drift_speed()
+	var piling_up_smoke: bool = reversing_into_plume or (boosting_now and sharp_turn_slip > 18.0)
+
+	if is_instance_valid(_hull_wake_attractor) and interactive_on:
+		_hull_wake_attractor.strength = -lerpf(22.0, 155.0, clampf(current_spd / 110.0, 0.0, 1.0))
+		_hull_wake_attractor.radius = lerpf(8.5, 13.0, clampf(current_spd / 110.0, 0.0, 1.0))
+
+	if is_instance_valid(_thruster_wash_attractor) and interactive_on and is_accelerating:
+		var wash_power: float = 115.0 if boosting_now else lerpf(26.0, 56.0, forward_throttle)
+		_thruster_wash_attractor.strength = -wash_power
+		_thruster_wash_attractor.radius = 16.5 if boosting_now else 12.0
+
 	if engine_trail:
-		engine_trail.amount_ratio = particle_budget
-		engine_trail.emitting = (not boosting_now) and (is_accelerating or current_spd > 3.5)
+		engine_trail.amount_ratio = particle_budget * (0.42 if not boosting_now else 0.22)
+		engine_trail.emitting = (not boosting_now) and (is_accelerating or current_spd > 8.0)
 		var proc_mat: ParticleProcessMaterial = engine_trail.process_material as ParticleProcessMaterial
 		if proc_mat:
-			if reversing_into_plume:
+			if piling_up_smoke:
 				proc_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-				proc_mat.emission_sphere_radius = 0.85
-				proc_mat.spread = 26.0
-				proc_mat.damping_min = 1.6
-				proc_mat.damping_max = 3.2
-				proc_mat.initial_velocity_min = reverse_slip_speed * 0.68 + 3.5
-				proc_mat.initial_velocity_max = reverse_slip_speed * 1.04 + 8.0
+				proc_mat.emission_sphere_radius = 1.15
+				proc_mat.spread = 32.0
+				proc_mat.damping_min = 1.8
+				proc_mat.damping_max = 3.6
+				proc_mat.initial_velocity_min = reverse_slip_speed * 0.72 + 4.5
+				proc_mat.initial_velocity_max = reverse_slip_speed * 1.10 + 9.5
 			else:
 				proc_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
-				proc_mat.spread = 6.5
-				proc_mat.damping_min = 4.5
-				proc_mat.damping_max = 7.5
-				proc_mat.initial_velocity_min = lerpf(3.5, 9.5, clampf(forward_throttle, 0.0, 1.0))
-				proc_mat.initial_velocity_max = proc_mat.initial_velocity_min * 1.45
+				proc_mat.spread = 15.0
+				proc_mat.damping_min = 7.8
+				proc_mat.damping_max = 12.5
+				proc_mat.initial_velocity_min = lerpf(2.2, 6.5, clampf(forward_throttle, 0.0, 1.0))
+				proc_mat.initial_velocity_max = proc_mat.initial_velocity_min * 1.35
 
 	if boost_engine_trail:
-		boost_engine_trail.amount_ratio = particle_budget
+		boost_engine_trail.amount_ratio = particle_budget * (1.25 if _is_ultra_unified_trail_enabled() else 1.0)
 		boost_engine_trail.emitting = boosting_now
+		var b_proc: ParticleProcessMaterial = boost_engine_trail.process_material as ParticleProcessMaterial
+		if b_proc:
+			if piling_up_smoke:
+				b_proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+				b_proc.emission_sphere_radius = 1.45
+				b_proc.spread = 38.0
+				b_proc.damping_min = 2.0
+				b_proc.damping_max = 4.2
+				b_proc.initial_velocity_min = reverse_slip_speed * 0.75 + 6.5
+				b_proc.initial_velocity_max = reverse_slip_speed * 1.15 + 14.0
+			else:
+				b_proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+				b_proc.spread = 18.0
+				b_proc.damping_min = 5.5
+				b_proc.damping_max = 9.5
+				b_proc.initial_velocity_min = 10.0
+				b_proc.initial_velocity_max = 21.0
 
 	if is_instance_valid(_mist_trail_particles):
 		var show_mist: bool = (not SettingsManager.is_potato_particles_enabled()) and not is_practice_dummy
@@ -2196,7 +2280,7 @@ func _request_homing_missile_launch(target_path: NodePath) -> void:
 	)
 
 
-@rpc("any_peer", "call_local", "reliable")
+@rpc("authority", "call_local", "reliable")
 func _spawn_homing_missile(
 	target_path: NodePath,
 	launch_position: Vector3,
@@ -2230,8 +2314,13 @@ func _spawn_homing_missile(
 
 
 func deploy_flares() -> void:
+	if is_dead:
+		return
 	if multiplayer.has_multiplayer_peer():
-		_deploy_flares.rpc()
+		if multiplayer.is_server():
+			_deploy_flares.rpc()
+		elif is_multiplayer_authority():
+			_deploy_flares.rpc_id(1)
 	else:
 		_deploy_flares()
 
@@ -2360,7 +2449,7 @@ func _set_missile_slowdown(duration: float, multiplier: float) -> void:
 	velocity = velocity.limit_length(reduced_max_speed)
 
 
-@rpc("any_peer", "call_local", "reliable")
+@rpc("authority", "call_local", "reliable")
 func _sync_missile_slowdown(duration: float, multiplier: float) -> void:
 	if multiplayer.has_multiplayer_peer():
 		var sender_id: int = multiplayer.get_remote_sender_id()
@@ -2381,7 +2470,7 @@ func recharge_missiles(amount: int = 1) -> void:
 		_sync_missile_ammo.rpc(current_missiles)
 
 
-@rpc("any_peer", "call_local", "reliable")
+@rpc("authority", "call_local", "reliable")
 func _sync_missile_ammo(ammo_count: int) -> void:
 	if multiplayer.has_multiplayer_peer():
 		var sender_id: int = multiplayer.get_remote_sender_id()
@@ -2401,7 +2490,7 @@ func recharge_flares() -> void:
 		_sync_flare_state.rpc(true, 0.0, flares_active)
 
 
-@rpc("any_peer", "call_local", "reliable")
+@rpc("authority", "call_local", "reliable")
 func _sync_flare_state(
 	flares_available: bool,
 	cooldown_remaining: float,
@@ -3033,54 +3122,86 @@ func _spawn_explosion_fireball_core(pos: Vector3, scene_root: Node) -> void:
 
 
 func _spawn_explosion_smoke_cloud(pos: Vector3, scene_root: Node) -> void:
+	var budget: float = SettingsManager.get_particle_budget_multiplier()
+	var is_potato: bool = SettingsManager.is_potato_particles_enabled()
+	var is_ultra: bool = _is_ultra_unified_trail_enabled()
+	var is_high_plus: bool = SettingsManager.is_high_realism_particles_enabled()
+
 	var smoke: GPUParticles3D = GPUParticles3D.new()
 	smoke.one_shot = true
-	smoke.explosiveness = 0.85
-	smoke.amount = 28
-	smoke.lifetime = 1.8
+	smoke.explosiveness = 0.58 if is_ultra else 0.74
+	var base_amount: float = 280.0 if is_ultra else (140.0 if is_high_plus else 68.0)
+	smoke.amount = maxi(22, roundi(base_amount * budget))
+	var hold_sec: float = 6.0
+	var fade_sec: float = 3.0 if is_potato else 5.2
+	smoke.lifetime = hold_sec + fade_sec
 
 	var proc_mat: ParticleProcessMaterial = ParticleProcessMaterial.new()
 	proc_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	proc_mat.emission_sphere_radius = 1.6
+	proc_mat.emission_sphere_radius = 16.0 if is_ultra else 11.0
 	proc_mat.spread = 180.0
-	proc_mat.initial_velocity_min = 2.0
-	proc_mat.initial_velocity_max = 8.0
+	proc_mat.initial_velocity_min = 2.2
+	proc_mat.initial_velocity_max = 12.5
 	proc_mat.gravity = Vector3.ZERO
-	proc_mat.damping_min = 2.5
-	proc_mat.damping_max = 4.5
-	proc_mat.scale_min = 1.8
-	proc_mat.scale_max = 4.0
+	proc_mat.damping_min = 3.6
+	proc_mat.damping_max = 6.4
+	proc_mat.scale_min = 2.8 if is_ultra else 3.8
+	proc_mat.scale_max = 8.4 if is_ultra else 11.5
 
+	var scale_curve: Curve = Curve.new()
+	scale_curve.add_point(Vector2(0.0, 0.30))
+	scale_curve.add_point(Vector2(0.18, 1.80))
+	scale_curve.add_point(Vector2(0.65, 3.60))
+	scale_curve.add_point(Vector2(1.0, 4.5))
+	var scale_curve_tex: CurveTexture = CurveTexture.new()
+	scale_curve_tex.curve = scale_curve
+	proc_mat.scale_curve = scale_curve_tex
+
+	var hold_t: float = clampf(hold_sec / smoke.lifetime, 0.35, 0.75)
 	var grad: Gradient = Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.2, 1.0])
+	grad.offsets = PackedFloat32Array([0.0, 0.06, hold_t, 1.0])
 	grad.colors = PackedColorArray([
-		Color(0.22, 0.2, 0.2, 0.0),
-		Color(0.14, 0.14, 0.16, 0.75),
-		Color(0.05, 0.05, 0.07, 0.0)
+		Color(0.82, 0.90, 0.98, 0.0),
+		Color(0.76, 0.85, 0.94, 0.78 if is_ultra else 0.56),
+		Color(0.64, 0.72, 0.82, 0.72 if is_ultra else 0.46),
+		Color(0.45, 0.52, 0.62, 0.0)
 	])
 	var grad_tex: GradientTexture1D = GradientTexture1D.new()
 	grad_tex.gradient = grad
 	proc_mat.color_ramp = grad_tex
+	proc_mat.attractor_interaction_enabled = not is_potato
+	if is_high_plus or is_ultra:
+		proc_mat.turbulence_enabled = true
+		proc_mat.turbulence_noise_strength = 1.9
+		proc_mat.turbulence_noise_scale = 4.2
+		proc_mat.turbulence_influence_min = 0.02
+		proc_mat.turbulence_influence_max = 0.16
 	smoke.process_material = proc_mat
 
-	var smoke_mesh: SphereMesh = SphereMesh.new()
-	smoke_mesh.radius = 0.85
-	smoke_mesh.height = 1.7
-	smoke_mesh.radial_segments = 8
-	smoke_mesh.rings = 4
 	var smoke_mat: StandardMaterial3D = StandardMaterial3D.new()
-	smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL if (is_high_plus or is_ultra) else BaseMaterial3D.SHADING_MODE_UNSHADED
 	smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smoke_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	smoke_mat.vertex_color_use_as_albedo = true
-	smoke_mesh.material = smoke_mat
-	smoke.draw_pass_1 = smoke_mesh
+	smoke_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smoke_mat.billboard_keep_scale = true
+	smoke_mat.albedo_texture = get_shared_smoke_puff_texture(is_high_plus or is_ultra)
+	if is_high_plus or is_ultra:
+		smoke_mat.backlight_enabled = true
+		smoke_mat.backlight = Color(0.45, 0.56, 0.68, 1.0)
+		smoke_mat.albedo_color = Color(0.96, 1.02, 1.08, 0.88)
+
+	var smoke_quad: QuadMesh = QuadMesh.new()
+	smoke_quad.size = Vector2(12.5, 12.5) if is_ultra else Vector2(9.5, 9.5)
+	smoke_quad.material = smoke_mat
+	smoke.draw_pass_1 = smoke_quad
 
 	scene_root.add_child(smoke)
 	smoke.global_position = pos
 	smoke.emitting = true
 
 	var cleanup_tween: Tween = smoke.create_tween()
-	cleanup_tween.tween_interval(2.1)
+	cleanup_tween.tween_interval(smoke.lifetime + 0.8)
 	cleanup_tween.tween_callback(smoke.queue_free)
 
 
@@ -3135,7 +3256,7 @@ func _spawn_explosion_debris_streaks(pos: Vector3, scene_root: Node) -> void:
 	cleanup_tween.tween_callback(debris.queue_free)
 
 
-@rpc("any_peer", "call_local", "reliable")
+@rpc("authority", "call_local", "reliable")
 func _set_ship_visibility(visible_state: bool) -> void:
 	if multiplayer.has_multiplayer_peer():
 		var sender_id: int = multiplayer.get_remote_sender_id()
@@ -3204,7 +3325,7 @@ func _publish_respawn_countdown(seconds_remaining: float) -> void:
 		respawn_countdown_changed.emit(seconds_remaining)
 
 
-@rpc("any_peer", "call_local", "reliable")
+@rpc("authority", "call_local", "reliable")
 func _sync_respawn_countdown(seconds_remaining: float) -> void:
 	if multiplayer.has_multiplayer_peer():
 		var sender_id: int = multiplayer.get_remote_sender_id()
@@ -3213,7 +3334,7 @@ func _sync_respawn_countdown(seconds_remaining: float) -> void:
 	respawn_countdown_changed.emit(maxf(0.0, seconds_remaining))
 
 
-@rpc("any_peer", "call_local", "reliable")
+@rpc("authority", "call_local", "reliable")
 func _sync_respawn_state(
 	respawn_transform: Transform3D,
 	hull: float,
