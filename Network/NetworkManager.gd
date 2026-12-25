@@ -8,8 +8,8 @@ signal connection_succeeded()
 signal server_connection_failed()
 signal server_disconnected_from_host()
 signal scores_updated(scores: Dictionary)
-
 signal ready_states_updated(states: Dictionary)
+signal session_config_updated(config: Dictionary)
 
 const DEFAULT_PORT: int = 7777
 const MAX_CLIENTS: int = 8
@@ -22,10 +22,11 @@ var _peer_ship_indices: Dictionary[int, int] = {}
 var player_ready_states: Dictionary[int, bool] = {}
 var pending_ship_requests: Dictionary = {}
 var active_arena_peers: Dictionary = {}
-var _cached_ships_by_peer: Dictionary[int, BaseShip] = {}
+var active_session_config: Dictionary = {}
 
 
 func _ready() -> void:
+	active_session_config = SettingsManager.build_session_config_dict()
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
@@ -52,11 +53,9 @@ func get_player_name(peer_id: int) -> String:
 
 func get_peer_ship_index(peer_id: int) -> int:
 	if _peer_ship_indices.has(peer_id):
-		return clampi(_peer_ship_indices[peer_id], 0, 2)
-	return clampi(
-		int(player_ship_selections.get(peer_id, SettingsManager.selected_ship_index)),
-		0,
-		2
+		return SettingsManager.clamp_ship_index(_peer_ship_indices[peer_id])
+	return SettingsManager.clamp_ship_index(
+		int(player_ship_selections.get(peer_id, SettingsManager.selected_ship_index))
 	)
 
 
@@ -68,7 +67,7 @@ func get_rpc_sender_peer_id() -> int:
 
 
 func set_peer_ship_index(peer_id: int, ship_index: int) -> void:
-	var clamped_index: int = clampi(ship_index, 0, 2)
+	var clamped_index: int = SettingsManager.clamp_ship_index(ship_index)
 	_peer_ship_indices[peer_id] = clamped_index
 	player_ship_selections[peer_id] = clamped_index
 
@@ -97,6 +96,7 @@ func host_game(port: int = DEFAULT_PORT) -> Error:
 	player_names[1] = get_local_player_name()
 	set_peer_ship_index(1, SettingsManager.selected_ship_index)
 	player_ready_states[1] = false
+	active_session_config = SettingsManager.build_session_config_dict()
 	print("NetworkManager: Local ENet server created on port %d" % port)
 	return OK
 
@@ -143,12 +143,14 @@ func _on_steam_lobby_created(lobby_id: int) -> void:
 	player_names[1] = get_local_player_name()
 	set_peer_ship_index(1, SettingsManager.selected_ship_index)
 	player_ready_states[1] = false
+	active_session_config = SettingsManager.build_session_config_dict()
 	print("NetworkManager: Steam P2P host created for lobby %d" % lobby_id)
 	connection_succeeded.emit()
 
 
 func _on_steam_lobby_joined(lobby_id: int, host_steam_id: int) -> void:
 	if multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		# Host already initialized peer in _on_steam_lobby_created
 		return
 
 	var steam_peer := SteamMultiplayerPeer.new()
@@ -182,36 +184,85 @@ func disconnect_from_game() -> void:
 	player_ready_states.clear()
 	pending_ship_requests.clear()
 	active_arena_peers.clear()
-	_cached_ships_by_peer.clear()
 	print("NetworkManager: Disconnected from game.")
 
 
+func ensure_player_score_entry(peer_id: int) -> void:
+	if peer_id <= 0:
+		return
+	if not player_scores.has(peer_id):
+		player_scores[peer_id] = { "kills": 0, "deaths": 0 }
+
+
+func reset_all_scores() -> void:
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+	for peer_id_value: Variant in player_scores.keys():
+		player_scores[peer_id_value] = { "kills": 0, "deaths": 0 }
+	var local_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+	ensure_player_score_entry(local_id)
+	if multiplayer.has_multiplayer_peer():
+		for pid: int in multiplayer.get_peers():
+			ensure_player_score_entry(pid)
+		_broadcast_scores.rpc(player_scores)
+	else:
+		scores_updated.emit(player_scores)
+
+
 func record_kill(killer_id: int, victim_id: int) -> void:
-	if not multiplayer.is_server() or victim_id <= 0:
+	if (multiplayer.has_multiplayer_peer() and not multiplayer.is_server()) or victim_id <= 0:
 		return
 
-	if killer_id > 0:
-		if not player_scores.has(killer_id):
-			player_scores[killer_id] = { "kills": 0, "deaths": 0 }
-	if not player_scores.has(victim_id):
-		player_scores[victim_id] = { "kills": 0, "deaths": 0 }
+	if killer_id > 0 and killer_id != victim_id:
+		ensure_player_score_entry(killer_id)
+		player_scores[killer_id]["kills"] = int(player_scores[killer_id].get("kills", 0)) + 1
+	ensure_player_score_entry(victim_id)
+	player_scores[victim_id]["deaths"] = int(player_scores[victim_id].get("deaths", 0)) + 1
 
-	if killer_id > 0:
-		player_scores[killer_id]["kills"] += 1
-	player_scores[victim_id]["deaths"] += 1
+	if multiplayer.has_multiplayer_peer():
+		_broadcast_scores.rpc(player_scores)
+	else:
+		scores_updated.emit(player_scores)
 
-	_broadcast_scores.rpc(player_scores)
+	var current_scene: Node = get_tree().current_scene
+	if current_scene != null and current_scene.has_method("notify_authoritative_score_changed"):
+		current_scene.call("notify_authoritative_score_changed")
 
 
 func record_death(victim_id: int) -> void:
-	if not multiplayer.is_server() or victim_id <= 0:
+	if (multiplayer.has_multiplayer_peer() and not multiplayer.is_server()) or victim_id <= 0:
 		return
 
-	if not player_scores.has(victim_id):
-		player_scores[victim_id] = { "kills": 0, "deaths": 0 }
+	ensure_player_score_entry(victim_id)
+	player_scores[victim_id]["deaths"] = int(player_scores[victim_id].get("deaths", 0)) + 1
 
-	player_scores[victim_id]["deaths"] += 1
-	_broadcast_scores.rpc(player_scores)
+	if multiplayer.has_multiplayer_peer():
+		_broadcast_scores.rpc(player_scores)
+	else:
+		scores_updated.emit(player_scores)
+
+
+func apply_host_session_config(new_config: Dictionary) -> void:
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+	SettingsManager.apply_session_config_dict(new_config, true)
+	active_session_config = SettingsManager.build_session_config_dict()
+	for pid_val: Variant in player_ready_states.keys():
+		player_ready_states[int(pid_val)] = false
+	if multiplayer.has_multiplayer_peer():
+		_broadcast_session_config.rpc(active_session_config)
+		_broadcast_ready_states.rpc(player_ready_states)
+	else:
+		session_config_updated.emit(active_session_config)
+		ready_states_updated.emit(player_ready_states)
+
+
+@rpc("authority", "call_local", "reliable")
+func _broadcast_session_config(config: Dictionary) -> void:
+	active_session_config = config.duplicate(true)
+	var is_host_or_solo: bool = not multiplayer.has_multiplayer_peer() or multiplayer.is_server()
+	SettingsManager.apply_session_config_dict(active_session_config, is_host_or_solo)
+	session_config_updated.emit(active_session_config)
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -248,10 +299,6 @@ func fulfill_pending_ship_requests() -> void:
 func register_arena_peer(peer_id: int) -> void:
 	if multiplayer.has_multiplayer_peer() and multiplayer.is_server() and peer_id > 0:
 		active_arena_peers[peer_id] = true
-		for ship_value: Node in get_tree().get_nodes_in_group("base_ship"):
-			var ship: BaseShip = ship_value as BaseShip
-			if is_instance_valid(ship):
-				ship.mark_combat_state_dirty()
 
 
 func unregister_arena_peer(peer_id: int) -> void:
@@ -288,8 +335,6 @@ func send_ship_snapshot(
 
 func broadcast_ship_snapshot(ship: BaseShip) -> void:
 	if ship == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
-		return
-	if active_arena_peers.is_empty():
 		return
 	for peer_id_value: Variant in active_arena_peers.keys():
 		var peer_id: int = int(peer_id_value)
@@ -412,8 +457,6 @@ func replicate_ship_state(
 	shield: float,
 	dead: bool
 ) -> void:
-	if active_arena_peers.is_empty():
-		return
 	if (
 		ship == null
 		or ship.owner_peer_id <= 0
@@ -464,26 +507,6 @@ func _receive_ship_state(
 		print("[SteamNet] Ship state received without an active TestArena.")
 
 
-func _resolve_player_ship(peer_id: int) -> BaseShip:
-	var cached_ship: BaseShip = _cached_ships_by_peer.get(peer_id) as BaseShip
-	if (
-		is_instance_valid(cached_ship)
-		and cached_ship.is_inside_tree()
-		and cached_ship.owner_peer_id == peer_id
-	):
-		return cached_ship
-	var current_scene: Node = get_tree().current_scene
-	if current_scene == null:
-		return null
-	var ship: BaseShip = current_scene.get_node_or_null("Ships/Ship_%d" % peer_id) as BaseShip
-	if ship == null:
-		ship = current_scene.find_child("Ship_%d" % peer_id, true, false) as BaseShip
-	if ship != null and ship.owner_peer_id == peer_id:
-		_cached_ships_by_peer[peer_id] = ship
-		return ship
-	return null
-
-
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func submit_ship_input(
 	owner_peer_id: int,
@@ -499,8 +522,19 @@ func submit_ship_input(
 	if sender_id != owner_peer_id:
 		return
 
-	var ship: BaseShip = _resolve_player_ship(owner_peer_id)
+	var current_scene: Node = get_tree().current_scene
+	if current_scene == null:
+		return
+	var ship: BaseShip = current_scene.get_node_or_null(
+		"Ships/Ship_%d" % owner_peer_id
+	) as BaseShip
 	if ship == null:
+		ship = current_scene.find_child(
+			"Ship_%d" % owner_peer_id,
+			true,
+			false
+		) as BaseShip
+	if ship == null or ship.owner_peer_id != owner_peer_id:
 		return
 
 	ship.throttle_input = clampf(throttle, -1.0, 1.0)
@@ -522,8 +556,19 @@ func submit_ship_weapon_mode(owner_peer_id: int, missile_mode: bool) -> void:
 	if sender_id != owner_peer_id:
 		return
 
-	var ship: BaseShip = _resolve_player_ship(owner_peer_id)
+	var current_scene: Node = get_tree().current_scene
+	if current_scene == null:
+		return
+	var ship: BaseShip = current_scene.get_node_or_null(
+		"Ships/Ship_%d" % owner_peer_id
+	) as BaseShip
 	if ship == null:
+		ship = current_scene.find_child(
+			"Ship_%d" % owner_peer_id,
+			true,
+			false
+		) as BaseShip
+	if ship == null or ship.owner_peer_id != owner_peer_id:
 		return
 	ship.set_missile_mode(missile_mode)
 
@@ -568,7 +613,7 @@ func _broadcast_ship_selections(selections: Dictionary) -> void:
 	_peer_ship_indices.clear()
 	for peer_id_value: Variant in selections.keys():
 		var peer_id: int = int(peer_id_value)
-		_peer_ship_indices[peer_id] = clampi(int(selections[peer_id_value]), 0, 2)
+		_peer_ship_indices[peer_id] = SettingsManager.clamp_ship_index(int(selections[peer_id_value]))
 	ready_states_updated.emit(player_ready_states)
 
 
@@ -595,6 +640,7 @@ func _on_peer_connected(id: int) -> void:
 		_broadcast_names.rpc(player_names)
 		_broadcast_ready_states.rpc(player_ready_states)
 		_broadcast_ship_selections.rpc(player_ship_selections)
+		_broadcast_session_config.rpc_id(id, active_session_config)
 	player_connected.emit(id)
 
 
@@ -603,7 +649,6 @@ func _on_peer_disconnected(id: int) -> void:
 	pending_ship_requests.erase(id)
 	active_arena_peers.erase(id)
 	_peer_ship_indices.erase(id)
-	_cached_ships_by_peer.erase(id)
 	if multiplayer.is_server():
 		if player_scores.has(id):
 			player_scores.erase(id)
@@ -623,7 +668,7 @@ func _on_peer_disconnected(id: int) -> void:
 func _on_connected_to_server() -> void:
 	print("NetworkManager: Successfully connected to server.")
 	_register_player_name.rpc_id(1, get_local_player_name())
-	_register_ship_selection.rpc_id(1, clampi(SettingsManager.selected_ship_index, 0, 2))
+	_register_ship_selection.rpc_id(1, SettingsManager.clamp_ship_index(SettingsManager.selected_ship_index))
 	connection_succeeded.emit()
 
 

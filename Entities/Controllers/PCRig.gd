@@ -20,10 +20,14 @@ signal mouse_flight_mode_changed(enabled: bool)
 		mouse_flight_mode_changed.emit(mouse_flight_enabled)
 
 @export_group("Cockpit Speed Feel")
-@export var base_fov: float = 75.0
-@export var max_fov: float = 95.0
-@export var fov_lerp_speed: float = 5.0
+@export var base_fov: float = 78.0
+@export var max_fov: float = 98.0
+@export var boost_fov_bonus: float = 5.0
+@export var fov_lerp_speed: float = 5.5
 @export var space_dust_particles: GPUParticles3D = null
+@export var speed_streak_particles: GPUParticles3D = null
+@export var speed_streak_min_speed: float = 90.0
+@export var speed_streak_full_speed: float = 165.0
 
 @export_group("Cockpit Impact Shake")
 @export var shake_shield_strength: float = 0.08
@@ -58,12 +62,13 @@ func _ready() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 	_setup_space_dust()
+	_setup_speed_streaks()
 
 	if target_ship:
 		var selected_ship_index: int = target_ship.selected_ship_index
 		if selected_ship_index < 0:
 			selected_ship_index = SettingsManager.selected_ship_index
-		selected_ship_index = clampi(selected_ship_index, 0, 2)
+		selected_ship_index = SettingsManager.clamp_ship_index(selected_ship_index)
 		var peer_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
 		_missile_mode_selected = target_ship.is_missile_mode
 		_is_local_player = (
@@ -101,6 +106,8 @@ func _apply_settings() -> void:
 	mouse_sensitivity = SettingsManager.mouse_sensitivity
 	base_fov = SettingsManager.base_fov
 	_camera_shake_scale = SettingsManager.camera_shake_scale
+	if space_dust_particles != null:
+		space_dust_particles.amount_ratio = SettingsManager.get_particle_budget_multiplier()
 
 
 func _setup_space_dust() -> void:
@@ -134,8 +141,69 @@ func _setup_space_dust() -> void:
 	dot_mat.albedo_color = Color(0.85, 0.95, 1.0, 0.75)
 	dot_mesh.material = dot_mat
 
+	space_dust_particles.visibility_aabb = AABB(Vector3(-120.0, -120.0, -120.0), Vector3(240.0, 240.0, 240.0))
+	space_dust_particles.amount_ratio = SettingsManager.get_particle_budget_multiplier()
 	space_dust_particles.draw_pass_1 = dot_mesh
 	add_child(space_dust_particles)
+
+
+func _setup_speed_streaks() -> void:
+	if speed_streak_particles != null:
+		return
+
+	speed_streak_particles = GPUParticles3D.new()
+	speed_streak_particles.name = "SpeedStreaks"
+	speed_streak_particles.amount = 34
+	speed_streak_particles.lifetime = 0.38
+	speed_streak_particles.explosiveness = 0.0
+	speed_streak_particles.randomness = 0.45
+	speed_streak_particles.local_coords = false
+	speed_streak_particles.emitting = false
+	speed_streak_particles.visibility_aabb = AABB(Vector3(-260.0, -260.0, -260.0), Vector3(520.0, 520.0, 520.0))
+
+	var streak_proc: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	streak_proc.particle_flag_align_y = true
+	streak_proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	streak_proc.emission_ring_axis = Vector3(0.0, 0.0, 1.0)
+	streak_proc.emission_ring_inner_radius = 4.2
+	streak_proc.emission_ring_radius = 15.5
+	streak_proc.emission_ring_height = 18.0
+	streak_proc.direction = Vector3(0.0, 0.0, 1.0)
+	streak_proc.spread = 2.2
+	streak_proc.initial_velocity_min = 60.0
+	streak_proc.initial_velocity_max = 95.0
+	streak_proc.gravity = Vector3.ZERO
+	streak_proc.scale_min = 0.75
+	streak_proc.scale_max = 1.45
+
+	var streak_grad: Gradient = Gradient.new()
+	streak_grad.offsets = PackedFloat32Array([0.0, 0.18, 0.72, 1.0])
+	streak_grad.colors = PackedColorArray([
+		Color(0.70, 0.96, 1.0, 0.0),
+		Color(0.80, 0.98, 1.0, 0.58),
+		Color(0.55, 0.90, 1.0, 0.42),
+		Color(0.35, 0.78, 1.0, 0.0)
+	])
+	var streak_grad_tex: GradientTexture1D = GradientTexture1D.new()
+	streak_grad_tex.gradient = streak_grad
+	streak_proc.color_ramp = streak_grad_tex
+	speed_streak_particles.process_material = streak_proc
+
+	var streak_mesh: BoxMesh = BoxMesh.new()
+	streak_mesh.size = Vector3(0.028, 1.85, 0.028)
+
+	var streak_mat: StandardMaterial3D = StandardMaterial3D.new()
+	streak_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	streak_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	streak_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	streak_mat.vertex_color_use_as_albedo = true
+	streak_mat.emission_enabled = true
+	streak_mat.emission = Color(0.52, 0.92, 1.0, 1.0)
+	streak_mat.emission_energy_multiplier = 2.6
+	streak_mesh.material = streak_mat
+
+	speed_streak_particles.draw_pass_1 = streak_mesh
+	add_child(speed_streak_particles)
 
 
 func set_mouse_flight_enabled(enabled: bool) -> void:
@@ -173,9 +241,9 @@ func _apply_test_damage() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not _is_local_player or _controls_paused:
+	if _controls_paused or _is_menu_open():
 		return
-	if _is_menu_open():
+	if not _is_local_player:
 		return
 	if (
 		multiplayer.has_multiplayer_peer()
@@ -250,6 +318,8 @@ func _physics_process(delta: float) -> void:
 		_virtual_mouse_stick = Vector2.ZERO
 		if space_dust_particles:
 			space_dust_particles.emitting = false
+		if speed_streak_particles:
+			speed_streak_particles.emitting = false
 		return
 	if (
 		multiplayer.has_multiplayer_peer()
@@ -267,11 +337,13 @@ func _physics_process(delta: float) -> void:
 
 	var is_local_auth: bool = not multiplayer.has_multiplayer_peer() or _is_local_player
 
-	# Cockpit Speed Feel: Dynamic FOV, Camera Impact Shake & local Space-Dust Streaks
+	# Cockpit Speed Feel: Dynamic FOV, Camera Impact Shake, SpaceDust & >=90 m/s SpeedStreaks
 	if is_local_auth and cam and cam.current:
+		var current_speed: float = target_ship.velocity.length()
 		var max_speed: float = maxf(target_ship.max_forward_speed * target_ship.boost_multiplier, 1.0)
-		var speed_ratio: float = clampf(target_ship.velocity.length() / max_speed, 0.0, 1.0)
-		var target_fov: float = lerpf(base_fov, max_fov, speed_ratio)
+		var speed_ratio: float = clampf(current_speed / max_speed, 0.0, 1.0)
+		var boost_bonus: float = boost_fov_bonus if target_ship.is_boosting else 0.0
+		var target_fov: float = lerpf(base_fov, max_fov, speed_ratio) + boost_bonus * speed_ratio
 		cam.fov = lerpf(cam.fov, target_fov, clampf(fov_lerp_speed * delta, 0.0, 1.0))
 
 		if _shake_intensity > 0.001 and not target_ship.is_dead:
@@ -283,8 +355,7 @@ func _physics_process(delta: float) -> void:
 			cam.h_offset = 0.0
 			cam.v_offset = 0.0
 
-		if space_dust_particles:
-			space_dust_particles.emitting = not target_ship.is_dead
+		_update_speed_particles(cam, current_speed)
 	else:
 		_shake_intensity = 0.0
 		if cam:
@@ -292,6 +363,8 @@ func _physics_process(delta: float) -> void:
 			cam.v_offset = 0.0
 		if space_dust_particles:
 			space_dust_particles.emitting = false
+		if speed_streak_particles:
+			speed_streak_particles.emitting = false
 
 	# Mouse capture is released by the pause overlay and restored on resume.
 	if _controls_paused or _is_menu_open():
@@ -401,6 +474,8 @@ func _dispatch_control_input(
 			target_ship.fire_primary_input = fire
 			target_ship.is_missile_mode = missile_mode
 		else:
+			target_ship.throttle_input = throttle
+			target_ship.is_boosting = boosting
 			NetworkManager.submit_ship_input.rpc_id(
 				1,
 				target_ship.owner_peer_id,
@@ -419,6 +494,37 @@ func _dispatch_control_input(
 		target_ship.is_missile_mode = missile_mode
 
 
+func _update_speed_particles(cam: Camera3D, current_speed: float) -> void:
+	var alive: bool = not target_ship.is_dead
+	var flight_dir: Vector3 = -cam.global_transform.basis.z
+	if current_speed > 1.0:
+		flight_dir = target_ship.velocity / current_speed
+
+	if space_dust_particles:
+		space_dust_particles.emitting = alive
+		if alive:
+			space_dust_particles.global_position = cam.global_position + flight_dir * clampf(current_speed * 0.16, 0.0, 14.0)
+
+	if speed_streak_particles:
+		var above_threshold: bool = alive and current_speed >= speed_streak_min_speed
+		speed_streak_particles.emitting = above_threshold
+		if above_threshold:
+			var speed_span: float = maxf(1.0, speed_streak_full_speed - speed_streak_min_speed)
+			var streak_factor: float = clampf((current_speed - speed_streak_min_speed) / speed_span, 0.0, 1.0)
+			speed_streak_particles.amount_ratio = lerpf(0.08, 1.0, streak_factor) * SettingsManager.get_particle_budget_multiplier()
+			var up_ref: Vector3 = cam.global_transform.basis.y
+			if absf(flight_dir.dot(up_ref)) > 0.96:
+				up_ref = cam.global_transform.basis.x
+			speed_streak_particles.global_transform = Transform3D(
+				Basis.looking_at(flight_dir, up_ref),
+				cam.global_position + flight_dir * 22.0
+			)
+			var streak_proc: ParticleProcessMaterial = speed_streak_particles.process_material as ParticleProcessMaterial
+			if streak_proc:
+				streak_proc.initial_velocity_min = current_speed * 0.65
+				streak_proc.initial_velocity_max = current_speed * 1.05
+
+
 func _on_joy_connection_changed(_device_id: int, _connected: bool) -> void:
 	_connected_joypads = Input.get_connected_joypads()
 
@@ -427,20 +533,21 @@ func _is_menu_open() -> bool:
 	var current_scene: Node = get_tree().current_scene
 	if current_scene == null:
 		return false
-	if current_scene != _cached_scene:
+	if _cached_scene != current_scene:
 		_cached_scene = current_scene
+		_cached_lobby_overlay = null
+		_cached_pause_overlay = null
+	if not is_instance_valid(_cached_lobby_overlay):
 		_cached_lobby_overlay = current_scene.get_node_or_null("MatchLobbyOverlay") as MatchLobbyOverlay
 		if _cached_lobby_overlay == null:
 			_cached_lobby_overlay = current_scene.find_child("MatchLobbyOverlay", true, false) as MatchLobbyOverlay
+	if _cached_lobby_overlay != null and _cached_lobby_overlay.visible:
+		return true
+	if not is_instance_valid(_cached_pause_overlay):
 		_cached_pause_overlay = current_scene.get_node_or_null("PauseOverlay") as PauseOverlay
 		if _cached_pause_overlay == null:
 			_cached_pause_overlay = current_scene.find_child("PauseOverlay", true, false) as PauseOverlay
-	elif _cached_lobby_overlay == null:
-		_cached_lobby_overlay = current_scene.get_node_or_null("MatchLobbyOverlay") as MatchLobbyOverlay
-
-	if is_instance_valid(_cached_lobby_overlay) and _cached_lobby_overlay.visible:
-		return true
-	return is_instance_valid(_cached_pause_overlay) and _cached_pause_overlay.is_menu_open()
+	return _cached_pause_overlay != null and _cached_pause_overlay.is_menu_open()
 
 
 func _is_key_pressed(key_event: InputEventKey, key_code: Key) -> bool:
@@ -471,8 +578,12 @@ func _get_virtual_mouse_steering(delta: float) -> Vector2:
 			0.0,
 			1.0
 		)
-		var strength: float = pow(normalized_distance, SettingsManager.mouse_expo) * mouse_sensitivity
-		steering = _virtual_mouse_stick.normalized() * clampf(strength, 0.0, 1.0)
+		var curved_magnitude: float = pow(normalized_distance, SettingsManager.mouse_expo)
+		var dir: Vector2 = _virtual_mouse_stick / distance
+		steering = Vector2(
+			clampf(dir.x * curved_magnitude * SettingsManager.mouse_sensitivity_horizontal, -1.0, 1.0),
+			clampf(dir.y * curved_magnitude * SettingsManager.mouse_sensitivity_vertical, -1.0, 1.0)
+		)
 
 	var spring_weight: float = clampf(SettingsManager.mouse_spring_return * delta, 0.0, 1.0)
 	_virtual_mouse_stick = _virtual_mouse_stick.lerp(Vector2.ZERO, spring_weight)
@@ -498,8 +609,6 @@ func _get_gamepad_rotation_input() -> Vector3:
 
 
 func _get_bound_gamepad_axis(negative_action: String, positive_action: String) -> float:
-	if _connected_joypads.is_empty():
-		return 0.0
 	var negative_event: InputEvent = SettingsManager.get_action_controller_binding_event(
 		negative_action
 	)

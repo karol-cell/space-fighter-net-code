@@ -11,10 +11,6 @@ extends CanvasLayer
 @onready var settings_button: Button = %PauseSettingsButton
 @onready var return_to_lobby_button: Button = %ReturnToLobbyButton
 
-var _cached_scene: Node = null
-var _cached_lobby_overlay: MatchLobbyOverlay = null
-var _cached_flight_hud: FlightHUD = null
-
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -28,18 +24,12 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion:
-		return
-	var is_cancel: bool = event.is_action_pressed("ui_cancel")
-	var is_pause: bool = event.is_action_pressed("pause_menu")
-	if not is_cancel and not is_pause:
-		return
-
 	if _is_match_lobby_visible():
-		get_viewport().set_input_as_handled()
+		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause_menu"):
+			get_viewport().set_input_as_handled()
 		return
 
-	if is_cancel and pause_panel.visible:
+	if event.is_action_pressed("ui_cancel") and pause_panel.visible:
 		if settings_menu.visible:
 			settings_menu.close()
 		else:
@@ -47,7 +37,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
-	if is_pause:
+	if event.is_action_pressed("pause_menu"):
 		_set_paused(not pause_panel.visible)
 		get_viewport().set_input_as_handled()
 		return
@@ -155,9 +145,13 @@ func _release_flight_ui_focus() -> void:
 	var current_scene: Node = get_tree().current_scene
 	if current_scene == null:
 		return
-	_refresh_scene_cache(current_scene)
-	if is_instance_valid(_cached_flight_hud):
-		_cached_flight_hud.release_flight_ui_focus()
+	var flight_hud: FlightHUD = current_scene.find_child(
+		"FlightHUD",
+		true,
+		false
+	) as FlightHUD
+	if is_instance_valid(flight_hud):
+		flight_hud.release_flight_ui_focus()
 	else:
 		get_viewport().gui_release_focus()
 
@@ -170,21 +164,12 @@ func _is_match_lobby_visible() -> bool:
 	var current_scene: Node = get_tree().current_scene
 	if current_scene == null:
 		return false
-	_refresh_scene_cache(current_scene)
-	return is_instance_valid(_cached_lobby_overlay) and _cached_lobby_overlay.visible
-
-
-func _refresh_scene_cache(current_scene: Node) -> void:
-	if current_scene != _cached_scene:
-		_cached_scene = current_scene
-		_cached_lobby_overlay = current_scene.get_node_or_null("MatchLobbyOverlay") as MatchLobbyOverlay
-		if _cached_lobby_overlay == null:
-			_cached_lobby_overlay = current_scene.find_child("MatchLobbyOverlay", true, false) as MatchLobbyOverlay
-		_cached_flight_hud = current_scene.get_node_or_null("FlightHUD") as FlightHUD
-		if _cached_flight_hud == null:
-			_cached_flight_hud = current_scene.find_child("FlightHUD", true, false) as FlightHUD
-	elif _cached_lobby_overlay == null:
-		_cached_lobby_overlay = current_scene.get_node_or_null("MatchLobbyOverlay") as MatchLobbyOverlay
+	var lobby_overlay: MatchLobbyOverlay = current_scene.find_child(
+		"MatchLobbyOverlay",
+		true,
+		false
+	) as MatchLobbyOverlay
+	return lobby_overlay != null and lobby_overlay.visible
 
 
 func _return_to_lobby() -> void:

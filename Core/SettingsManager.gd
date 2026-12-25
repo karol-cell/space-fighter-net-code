@@ -25,7 +25,7 @@ const DEFAULT_GAMEPAD_EXPO: float = 1.5
 const DEFAULT_BASE_FOV: float = 78.0
 const DEFAULT_CAMERA_SHAKE_SCALE: float = 1.0
 
-const SHIP_ARCHETYPE_COUNT: int = 3
+const VISUAL_SHIP_VARIANT_COUNT: int = 3
 const WINDOW_MODE_WINDOWED: int = 0
 const WINDOW_MODE_FULLSCREEN: int = 1
 const WINDOW_MODE_BORDERLESS: int = 2
@@ -40,7 +40,50 @@ const GRAPHICS_RESOLUTIONS: Array[Vector2i] = [
 	Vector2i(2560, 1440),
 	Vector2i(3840, 2160)
 ]
-const GRAPHICS_FPS_LIMITS: Array[int] = [30, 60, 120, 144, 240, 0]
+const GRAPHICS_FPS_LIMITS: Array[int] = [30, 60, 120, 144, 240, 360, 0]
+
+# --- 3D Graphics & Performance Constants ---
+const QUALITY_PRESET_LOW: int = 0
+const QUALITY_PRESET_MEDIUM: int = 1
+const QUALITY_PRESET_HIGH: int = 2
+const QUALITY_PRESET_ULTRA: int = 3
+const QUALITY_PRESET_CUSTOM: int = 4
+
+const RENDER_SCALES: Array[float] = [0.50, 0.67, 0.75, 0.85, 1.00]
+const SHADOWS_OFF: int = 0
+const SHADOWS_LOW: int = 1
+const SHADOWS_MEDIUM: int = 2
+const SHADOWS_HIGH: int = 3
+
+const REFLECTIONS_OFF: int = 0
+const REFLECTIONS_MEDIUM: int = 1
+const REFLECTIONS_HIGH: int = 2
+
+const GLOW_OFF: int = 0
+const GLOW_LOW: int = 1
+const GLOW_HIGH: int = 2
+
+const AA_OFF: int = 0
+const AA_FXAA: int = 1
+const AA_MSAA_2X: int = 2
+const AA_MSAA_4X: int = 3
+
+const SKY_LOW: int = 0
+const SKY_MEDIUM: int = 1
+const SKY_HIGH: int = 2
+
+const PARTICLES_LOW: int = 0
+const PARTICLES_MEDIUM: int = 1
+const PARTICLES_HIGH: int = 2
+
+# --- Session Rules & Match Configuration Presets (All Modes) ---
+const DM_TIME_LIMIT_OPTIONS: Array[int] = [180, 300, 600, 900, 0]
+const DM_KILL_LIMIT_OPTIONS: Array[int] = [5, 10, 15, 25, 0]
+const DM_SPAWN_PROTECTION_OPTIONS: Array[float] = [0.0, 3.0, 5.0]
+const MOON_DENSITY_OPTIONS: Array[int] = [0, 1, 2]
+const RACE_CHECKPOINT_OPTIONS: Array[int] = [4, 6, 8, 10]
+const RACE_TIME_LIMIT_OPTIONS: Array[int] = [180, 300, 600, 0]
+
 const REBINDABLE_ACTIONS: Array[String] = [
 	"ship_fire",
 	"ship_toggle_weapon",
@@ -82,6 +125,10 @@ const ACTION_DISPLAY_NAMES: Dictionary = {
 	"ship_toggle_mouse_flight": "Toggle mouse flight"
 }
 
+var SHIP_ARCHETYPE_COUNT: int:
+	get:
+		return get_ship_archetype_count()
+
 var invert_mouse_pitch: bool = DEFAULT_INVERT_MOUSE_PITCH
 var invert_gamepad_pitch: bool = DEFAULT_INVERT_GAMEPAD_PITCH
 var invert_yaw: bool = DEFAULT_INVERT_YAW
@@ -105,18 +152,376 @@ var window_mode: int = DEFAULT_WINDOW_MODE
 var resolution: Vector2i = DEFAULT_RESOLUTION
 var fps_limit: int = DEFAULT_FPS_LIMIT
 var show_fps_counter: bool = DEFAULT_SHOW_FPS_COUNTER
+
+var quality_preset: int = QUALITY_PRESET_MEDIUM
+var render_scale_index: int = 3
+var shadows_quality: int = SHADOWS_LOW
+var gi_sdfgi_enabled: bool = false
+var reflections_quality: int = REFLECTIONS_OFF
+var glow_quality: int = GLOW_LOW
+var aa_mode: int = AA_FXAA
+var sky_quality: int = SKY_MEDIUM
+var particles_quality: int = PARTICLES_MEDIUM
+
 var selected_game_mode: GameMode = GameMode.RACE
+
+# Session settings (Host-configurable per mode, persisted locally as defaults)
+var dm_time_limit_sec: int = 600
+var dm_kill_limit: int = 10
+var dm_spawn_protection_sec: float = 3.0
+var dm_moon_density: int = 1
+var dm_powerup_gates_enabled: bool = true
+
+var race_checkpoint_count: int = 6
+var race_time_limit_sec: int = 0
+var race_weapons_enabled: bool = true
+var race_moon_density: int = 1
+var race_powerup_gates_enabled: bool = true
+
+var test_hub_protection: bool = true
+var test_dummy_auto_respawn: bool = true
+var test_lock_turret_enabled: bool = true
+var test_infinite_ammo: bool = false
 var _flight_bindings: Dictionary[String, Dictionary] = {}
 var _controller_binding_events: Dictionary[String, InputEvent] = {}
+var _ship_archetypes: Array[ShipArchetype] = []
 var selected_ship_index: int = 0:
 	set(value):
-		selected_ship_index = clampi(value, 0, 2)
+		selected_ship_index = clamp_ship_index(value)
 
 
 func _ready() -> void:
+	_ensure_ship_archetypes_initialized()
+	_apply_preset_fields_internal(_get_platform_default_quality_preset())
 	_initialize_flight_actions()
 	load_settings()
 	apply_graphics_settings()
+
+
+func _get_platform_default_quality_preset() -> int:
+	if OS.get_name() == "macOS":
+		return QUALITY_PRESET_LOW
+	return QUALITY_PRESET_MEDIUM
+
+
+func get_preset_graphics_dict(preset_id: int) -> Dictionary:
+	match preset_id:
+		QUALITY_PRESET_LOW:
+			return {
+				"render_scale_index": 1,
+				"shadows_quality": SHADOWS_OFF,
+				"gi_sdfgi_enabled": false,
+				"reflections_quality": REFLECTIONS_OFF,
+				"glow_quality": GLOW_OFF,
+				"aa_mode": AA_OFF,
+				"sky_quality": SKY_LOW,
+				"particles_quality": PARTICLES_LOW
+			}
+		QUALITY_PRESET_MEDIUM:
+			return {
+				"render_scale_index": 3,
+				"shadows_quality": SHADOWS_LOW,
+				"gi_sdfgi_enabled": false,
+				"reflections_quality": REFLECTIONS_OFF,
+				"glow_quality": GLOW_LOW,
+				"aa_mode": AA_FXAA,
+				"sky_quality": SKY_MEDIUM,
+				"particles_quality": PARTICLES_MEDIUM
+			}
+		QUALITY_PRESET_HIGH:
+			return {
+				"render_scale_index": 4,
+				"shadows_quality": SHADOWS_MEDIUM,
+				"gi_sdfgi_enabled": false,
+				"reflections_quality": REFLECTIONS_MEDIUM,
+				"glow_quality": GLOW_HIGH,
+				"aa_mode": AA_MSAA_2X,
+				"sky_quality": SKY_HIGH,
+				"particles_quality": PARTICLES_HIGH
+			}
+		QUALITY_PRESET_ULTRA:
+			return {
+				"render_scale_index": 4,
+				"shadows_quality": SHADOWS_HIGH,
+				"gi_sdfgi_enabled": true,
+				"reflections_quality": REFLECTIONS_HIGH,
+				"glow_quality": GLOW_HIGH,
+				"aa_mode": AA_MSAA_4X,
+				"sky_quality": SKY_HIGH,
+				"particles_quality": PARTICLES_HIGH
+			}
+		_:
+			return {
+				"render_scale_index": render_scale_index,
+				"shadows_quality": shadows_quality,
+				"gi_sdfgi_enabled": gi_sdfgi_enabled,
+				"reflections_quality": reflections_quality,
+				"glow_quality": glow_quality,
+				"aa_mode": aa_mode,
+				"sky_quality": sky_quality,
+				"particles_quality": particles_quality
+			}
+
+
+func detect_matching_quality_preset(cfg_dict: Dictionary) -> int:
+	for preset_candidate: int in [
+		QUALITY_PRESET_LOW,
+		QUALITY_PRESET_MEDIUM,
+		QUALITY_PRESET_HIGH,
+		QUALITY_PRESET_ULTRA
+	]:
+		var target: Dictionary = get_preset_graphics_dict(preset_candidate)
+		var all_match: bool = true
+		for key: String in target.keys():
+			if cfg_dict.get(key) != target[key]:
+				all_match = false
+				break
+		if all_match:
+			return preset_candidate
+	return QUALITY_PRESET_CUSTOM
+
+
+func _apply_preset_fields_internal(preset_id: int) -> void:
+	var clamped_preset: int = clampi(preset_id, QUALITY_PRESET_LOW, QUALITY_PRESET_ULTRA)
+	var data: Dictionary = get_preset_graphics_dict(clamped_preset)
+	quality_preset = clamped_preset
+	render_scale_index = int(data["render_scale_index"])
+	shadows_quality = int(data["shadows_quality"])
+	gi_sdfgi_enabled = bool(data["gi_sdfgi_enabled"])
+	reflections_quality = int(data["reflections_quality"])
+	glow_quality = int(data["glow_quality"])
+	aa_mode = int(data["aa_mode"])
+	sky_quality = int(data["sky_quality"])
+	particles_quality = int(data["particles_quality"])
+
+
+func get_render_scale() -> float:
+	var idx: int = clampi(render_scale_index, 0, RENDER_SCALES.size() - 1)
+	return RENDER_SCALES[idx]
+
+
+func get_particle_budget_multiplier() -> float:
+	match particles_quality:
+		PARTICLES_LOW:
+			return 0.32
+		PARTICLES_MEDIUM:
+			return 0.62
+		_:
+			return 1.0
+
+
+func are_dynamic_combat_lights_enabled() -> bool:
+	return particles_quality > PARTICLES_LOW
+
+
+func are_moon_normal_maps_enabled() -> bool:
+	return particles_quality > PARTICLES_LOW and sky_quality > SKY_LOW
+
+
+func are_interactive_trail_physics_enabled() -> bool:
+	return particles_quality > PARTICLES_LOW
+
+
+func is_high_realism_particles_enabled() -> bool:
+	return particles_quality >= PARTICLES_HIGH
+
+
+func is_potato_particles_enabled() -> bool:
+	return particles_quality <= PARTICLES_LOW
+
+
+func build_session_config_dict() -> Dictionary:
+	return {
+		"game_mode": int(selected_game_mode),
+		"dm_time_limit_sec": dm_time_limit_sec,
+		"dm_kill_limit": dm_kill_limit,
+		"dm_spawn_protection_sec": dm_spawn_protection_sec,
+		"dm_moon_density": dm_moon_density,
+		"dm_powerup_gates_enabled": dm_powerup_gates_enabled,
+		"race_checkpoint_count": race_checkpoint_count,
+		"race_time_limit_sec": race_time_limit_sec,
+		"race_weapons_enabled": race_weapons_enabled,
+		"race_moon_density": race_moon_density,
+		"race_powerup_gates_enabled": race_powerup_gates_enabled,
+		"test_hub_protection": test_hub_protection,
+		"test_dummy_auto_respawn": test_dummy_auto_respawn,
+		"test_lock_turret_enabled": test_lock_turret_enabled,
+		"test_infinite_ammo": test_infinite_ammo
+	}
+
+
+func apply_session_config_dict(cfg: Dictionary, persist_to_disk: bool = false) -> void:
+	if cfg.has("game_mode"):
+		var gm: int = clampi(int(cfg["game_mode"]), 0, 2)
+		selected_game_mode = gm as GameMode
+	if cfg.has("dm_time_limit_sec"):
+		var v_dt: int = int(cfg["dm_time_limit_sec"])
+		if DM_TIME_LIMIT_OPTIONS.has(v_dt):
+			dm_time_limit_sec = v_dt
+	if cfg.has("dm_kill_limit"):
+		var v_dk: int = int(cfg["dm_kill_limit"])
+		if DM_KILL_LIMIT_OPTIONS.has(v_dk):
+			dm_kill_limit = v_dk
+	if cfg.has("dm_spawn_protection_sec"):
+		dm_spawn_protection_sec = clampf(float(cfg["dm_spawn_protection_sec"]), 0.0, 10.0)
+	if cfg.has("dm_moon_density"):
+		dm_moon_density = clampi(int(cfg["dm_moon_density"]), 0, 2)
+	if cfg.has("dm_powerup_gates_enabled"):
+		dm_powerup_gates_enabled = bool(cfg["dm_powerup_gates_enabled"])
+
+	if cfg.has("race_checkpoint_count"):
+		var v_rc: int = int(cfg["race_checkpoint_count"])
+		if RACE_CHECKPOINT_OPTIONS.has(v_rc):
+			race_checkpoint_count = v_rc
+	if cfg.has("race_time_limit_sec"):
+		var v_rt: int = int(cfg["race_time_limit_sec"])
+		if RACE_TIME_LIMIT_OPTIONS.has(v_rt):
+			race_time_limit_sec = v_rt
+	if cfg.has("race_weapons_enabled"):
+		race_weapons_enabled = bool(cfg["race_weapons_enabled"])
+	if cfg.has("race_moon_density"):
+		race_moon_density = clampi(int(cfg["race_moon_density"]), 0, 2)
+	if cfg.has("race_powerup_gates_enabled"):
+		race_powerup_gates_enabled = bool(cfg["race_powerup_gates_enabled"])
+
+	if cfg.has("test_hub_protection"):
+		test_hub_protection = bool(cfg["test_hub_protection"])
+	if cfg.has("test_dummy_auto_respawn"):
+		test_dummy_auto_respawn = bool(cfg["test_dummy_auto_respawn"])
+	if cfg.has("test_lock_turret_enabled"):
+		test_lock_turret_enabled = bool(cfg["test_lock_turret_enabled"])
+	if cfg.has("test_infinite_ammo"):
+		test_infinite_ammo = bool(cfg["test_infinite_ammo"])
+
+	if persist_to_disk:
+		save_settings()
+
+
+func reset_session_defaults() -> void:
+	dm_time_limit_sec = 600
+	dm_kill_limit = 10
+	dm_spawn_protection_sec = 3.0
+	dm_moon_density = 1
+	dm_powerup_gates_enabled = true
+	race_checkpoint_count = 6
+	race_time_limit_sec = 0
+	race_weapons_enabled = true
+	race_moon_density = 1
+	race_powerup_gates_enabled = true
+	test_hub_protection = true
+	test_dummy_auto_respawn = true
+	test_lock_turret_enabled = true
+	test_infinite_ammo = false
+
+
+func _ensure_ship_archetypes_initialized() -> void:
+	if not _ship_archetypes.is_empty():
+		return
+	_ship_archetypes = [
+		# --- TIER 1: Baseline / Default AI Fleet ---
+		ShipArchetype.new(
+			"Interceptor",
+			"Ultra-Agile Dogfighter",
+			10,
+			8,
+			6,
+			1.30,
+			1.05,
+			75.0,
+			75.0,
+			1,
+			1,
+			0,
+			&"sensor_pulse",
+			true,
+			1.32,
+			1.35,
+			1.05,
+			1.05,
+			0.78
+		),
+		ShipArchetype.new(
+			"Striker",
+			"High-Speed Sprinter",
+			8,
+			10,
+			6,
+			1.05,
+			1.30,
+			75.0,
+			75.0,
+			1,
+			1,
+			1,
+			&"tactical_warp",
+			true,
+			0.88,
+			1.00,
+			0.78,
+			0.72,
+			0.70
+		),
+		ShipArchetype.new(
+			"Bastion",
+			"Heavy Armored Gunship",
+			7,
+			7,
+			10,
+			0.90,
+			0.90,
+			140.0,
+			140.0,
+			2,
+			1,
+			2,
+			&"aegis_overshield",
+			true,
+			0.64,
+			0.74,
+			0.60,
+			0.54,
+			0.66
+		)
+	]
+
+
+func get_ship_archetype_count() -> int:
+	_ensure_ship_archetypes_initialized()
+	return maxi(1, _ship_archetypes.size())
+
+
+func clamp_ship_index(index: int) -> int:
+	return clampi(index, 0, get_ship_archetype_count() - 1)
+
+
+func get_ship_archetype(index: int) -> ShipArchetype:
+	_ensure_ship_archetypes_initialized()
+	return _ship_archetypes[clamp_ship_index(index)]
+
+
+func get_ship_visual_variant_index(index: int) -> int:
+	var archetype: ShipArchetype = get_ship_archetype(index)
+	return clampi(archetype.visual_variant_index, 0, VISUAL_SHIP_VARIANT_COUNT - 1)
+
+
+func get_ai_default_ship_indices() -> Array[int]:
+	_ensure_ship_archetypes_initialized()
+	var indices: Array[int] = []
+	for idx: int in range(_ship_archetypes.size()):
+		if _ship_archetypes[idx].ai_default_pool:
+			indices.append(idx)
+	if indices.is_empty():
+		indices.append(0)
+	return indices
+
+
+func get_ship_indices_for_tier(tier_level: int) -> Array[int]:
+	_ensure_ship_archetypes_initialized()
+	var indices: Array[int] = []
+	for idx: int in range(_ship_archetypes.size()):
+		if _ship_archetypes[idx].tier == tier_level:
+			indices.append(idx)
+	return indices
 
 
 func reset_to_defaults() -> void:
@@ -143,7 +548,9 @@ func reset_to_defaults() -> void:
 	resolution = DEFAULT_RESOLUTION
 	fps_limit = DEFAULT_FPS_LIMIT
 	show_fps_counter = DEFAULT_SHOW_FPS_COUNTER
+	_apply_preset_fields_internal(_get_platform_default_quality_preset())
 	selected_game_mode = GameMode.RACE
+	reset_session_defaults()
 	selected_ship_index = 0
 	_reset_flight_bindings_to_defaults()
 
@@ -152,6 +559,7 @@ func reset_to_defaults() -> void:
 
 
 func load_settings() -> void:
+	_ensure_ship_archetypes_initialized()
 	var config: ConfigFile = ConfigFile.new()
 	var err: Error = config.load(SAVE_PATH)
 	if err == ERR_FILE_NOT_FOUND:
@@ -197,9 +605,134 @@ func load_settings() -> void:
 		"show_fps_counter",
 		DEFAULT_SHOW_FPS_COUNTER
 	)
-	selected_ship_index = _read_int(config, "ship", "selected_ship_index", 0, 0, 2)
+
+	var default_preset: int = _get_platform_default_quality_preset()
+	_apply_preset_fields_internal(default_preset)
+	if config.has_section("graphics"):
+		render_scale_index = _read_int(config, "graphics", "render_scale_index", render_scale_index, 0, RENDER_SCALES.size() - 1)
+		shadows_quality = _read_int(config, "graphics", "shadows_quality", shadows_quality, SHADOWS_OFF, SHADOWS_HIGH)
+		gi_sdfgi_enabled = _read_bool(config, "graphics", "gi_sdfgi_enabled", gi_sdfgi_enabled)
+		reflections_quality = _read_int(config, "graphics", "reflections_quality", reflections_quality, REFLECTIONS_OFF, REFLECTIONS_HIGH)
+		glow_quality = _read_int(config, "graphics", "glow_quality", glow_quality, GLOW_OFF, GLOW_HIGH)
+		aa_mode = _read_int(config, "graphics", "aa_mode", aa_mode, AA_OFF, AA_MSAA_4X)
+		sky_quality = _read_int(config, "graphics", "sky_quality", sky_quality, SKY_LOW, SKY_HIGH)
+		particles_quality = _read_int(config, "graphics", "particles_quality", particles_quality, PARTICLES_LOW, PARTICLES_HIGH)
+		quality_preset = detect_matching_quality_preset({
+			"render_scale_index": render_scale_index,
+			"shadows_quality": shadows_quality,
+			"gi_sdfgi_enabled": gi_sdfgi_enabled,
+			"reflections_quality": reflections_quality,
+			"glow_quality": glow_quality,
+			"aa_mode": aa_mode,
+			"sky_quality": sky_quality,
+			"particles_quality": particles_quality
+		})
+
+	selected_ship_index = _read_int(
+		config,
+		"ship",
+		"selected_ship_index",
+		0,
+		0,
+		get_ship_archetype_count() - 1
+	)
+
+	if config.has_section("session"):
+		var loaded_dm_time: int = _read_int(config, "session", "dm_time_limit_sec", 600, 0, 3600)
+		if DM_TIME_LIMIT_OPTIONS.has(loaded_dm_time):
+			dm_time_limit_sec = loaded_dm_time
+		var loaded_dm_kills: int = _read_int(config, "session", "dm_kill_limit", 10, 0, 100)
+		if DM_KILL_LIMIT_OPTIONS.has(loaded_dm_kills):
+			dm_kill_limit = loaded_dm_kills
+		dm_spawn_protection_sec = _read_float(config, "session", "dm_spawn_protection_sec", 3.0, 0.0, 10.0)
+		dm_moon_density = _read_int(config, "session", "dm_moon_density", 1, 0, 2)
+		dm_powerup_gates_enabled = _read_bool(config, "session", "dm_powerup_gates_enabled", true)
+
+		var loaded_race_cp: int = _read_int(config, "session", "race_checkpoint_count", 6, 4, 10)
+		if RACE_CHECKPOINT_OPTIONS.has(loaded_race_cp):
+			race_checkpoint_count = loaded_race_cp
+		var loaded_race_time: int = _read_int(config, "session", "race_time_limit_sec", 0, 0, 3600)
+		if RACE_TIME_LIMIT_OPTIONS.has(loaded_race_time):
+			race_time_limit_sec = loaded_race_time
+		race_weapons_enabled = _read_bool(config, "session", "race_weapons_enabled", true)
+		race_moon_density = _read_int(config, "session", "race_moon_density", 1, 0, 2)
+		race_powerup_gates_enabled = _read_bool(config, "session", "race_powerup_gates_enabled", true)
+
+		test_hub_protection = _read_bool(config, "session", "test_hub_protection", true)
+		test_dummy_auto_respawn = _read_bool(config, "session", "test_dummy_auto_respawn", true)
+		test_lock_turret_enabled = _read_bool(config, "session", "test_lock_turret_enabled", true)
+		test_infinite_ammo = _read_bool(config, "session", "test_infinite_ammo", false)
 
 	settings_changed.emit()
+
+
+func apply_staged_graphics_settings(
+	mode_value: int,
+	resolution_value: Vector2i,
+	fps_limit_value: int
+) -> void:
+	apply_staged_display_and_graphics(
+		mode_value,
+		resolution_value,
+		fps_limit_value,
+		render_scale_index,
+		shadows_quality,
+		gi_sdfgi_enabled,
+		reflections_quality,
+		glow_quality,
+		aa_mode,
+		sky_quality,
+		particles_quality
+	)
+
+
+func apply_staged_display_and_graphics(
+	mode_value: int,
+	resolution_value: Vector2i,
+	fps_limit_value: int,
+	p_render_scale_index: int,
+	p_shadows_quality: int,
+	p_gi_sdfgi_enabled: bool,
+	p_reflections_quality: int,
+	p_glow_quality: int,
+	p_aa_mode: int,
+	p_sky_quality: int,
+	p_particles_quality: int
+) -> void:
+	if mode_value < WINDOW_MODE_WINDOWED or mode_value > WINDOW_MODE_BORDERLESS:
+		push_error("Unsupported graphics window mode: %d." % mode_value)
+		return
+	if not GRAPHICS_RESOLUTIONS.has(resolution_value):
+		push_error("Unsupported graphics resolution: %s." % resolution_value)
+		return
+	if not GRAPHICS_FPS_LIMITS.has(fps_limit_value):
+		push_error("Unsupported FPS limit: %d." % fps_limit_value)
+		return
+
+	window_mode = mode_value
+	resolution = resolution_value
+	fps_limit = fps_limit_value
+
+	render_scale_index = clampi(p_render_scale_index, 0, RENDER_SCALES.size() - 1)
+	shadows_quality = clampi(p_shadows_quality, SHADOWS_OFF, SHADOWS_HIGH)
+	gi_sdfgi_enabled = p_gi_sdfgi_enabled
+	reflections_quality = clampi(p_reflections_quality, REFLECTIONS_OFF, REFLECTIONS_HIGH)
+	glow_quality = clampi(p_glow_quality, GLOW_OFF, GLOW_HIGH)
+	aa_mode = clampi(p_aa_mode, AA_OFF, AA_MSAA_4X)
+	sky_quality = clampi(p_sky_quality, SKY_LOW, SKY_HIGH)
+	particles_quality = clampi(p_particles_quality, PARTICLES_LOW, PARTICLES_HIGH)
+	quality_preset = detect_matching_quality_preset({
+		"render_scale_index": render_scale_index,
+		"shadows_quality": shadows_quality,
+		"gi_sdfgi_enabled": gi_sdfgi_enabled,
+		"reflections_quality": reflections_quality,
+		"glow_quality": glow_quality,
+		"aa_mode": aa_mode,
+		"sky_quality": sky_quality,
+		"particles_quality": particles_quality
+	})
+
+	_commit_graphics_settings()
 
 
 func set_window_mode(mode_value: int) -> void:
@@ -228,7 +761,7 @@ func set_fps_limit(fps_limit_value: int) -> void:
 
 func set_show_fps_counter(enabled: bool) -> void:
 	show_fps_counter = enabled
-	_commit_graphics_settings()
+	save_settings()
 
 
 func _commit_graphics_settings() -> void:
@@ -238,6 +771,9 @@ func _commit_graphics_settings() -> void:
 
 func apply_graphics_settings() -> void:
 	Engine.max_fps = fps_limit
+	if DisplayServer.get_name() == "headless":
+		return
+
 	var active_screen: int = DisplayServer.window_get_current_screen()
 	match window_mode:
 		WINDOW_MODE_FULLSCREEN:
@@ -270,10 +806,145 @@ func apply_graphics_settings() -> void:
 			DisplayServer.window_set_position(centered_origin)
 		_:
 			push_error("Unsupported graphics window mode: %d." % window_mode)
+			return
+
+	var screen_refresh: float = DisplayServer.screen_get_refresh_rate(active_screen)
+	var should_disable_vsync: bool = (
+		fps_limit == 0
+		or (screen_refresh > 0.0 and float(fps_limit) > screen_refresh + 0.5)
+		or (screen_refresh <= 0.0 and fps_limit > 60)
+	)
+	DisplayServer.window_set_vsync_mode(
+		DisplayServer.VSYNC_DISABLED
+		if should_disable_vsync
+		else DisplayServer.VSYNC_ENABLED
+	)
+
+	_apply_shadow_atlas_quality()
+	apply_viewport_3d_quality()
+	apply_scene_graphics()
+
+
+func _apply_shadow_atlas_quality() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	match shadows_quality:
+		SHADOWS_OFF:
+			RenderingServer.directional_shadow_atlas_set_size(512, true)
+		SHADOWS_LOW:
+			RenderingServer.directional_shadow_atlas_set_size(1024, true)
+		SHADOWS_MEDIUM:
+			RenderingServer.directional_shadow_atlas_set_size(2048, true)
+		_:
+			RenderingServer.directional_shadow_atlas_set_size(4096, false)
+
+
+func apply_viewport_3d_quality(target_viewport: Viewport = null) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var vp: Viewport = target_viewport if target_viewport != null else get_viewport()
+	if vp == null:
+		return
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = get_render_scale()
+	vp.msaa_2d = Viewport.MSAA_DISABLED
+	match aa_mode:
+		AA_OFF:
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		AA_FXAA:
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		AA_MSAA_2X:
+			vp.msaa_3d = Viewport.MSAA_2X
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		_:
+			vp.msaa_3d = Viewport.MSAA_4X
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+
+
+func apply_scene_graphics(scene_root: Node = null) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var root_node: Node = scene_root
+	if root_node == null and get_tree() != null:
+		root_node = get_tree().current_scene
+	if root_node == null:
+		return
+
+	var world_env: WorldEnvironment = root_node.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if world_env != null and world_env.environment != null:
+		var env: Environment = world_env.environment
+		env.sdfgi_enabled = gi_sdfgi_enabled
+		env.ambient_light_energy = 0.20 if gi_sdfgi_enabled else 0.28
+
+		match reflections_quality:
+			REFLECTIONS_OFF:
+				env.ssr_enabled = false
+				env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+			REFLECTIONS_MEDIUM:
+				env.ssr_enabled = true
+				env.ssr_max_steps = 24
+				env.reflected_light_source = Environment.REFLECTION_SOURCE_BG
+			_:
+				env.ssr_enabled = true
+				env.ssr_max_steps = 64
+				env.reflected_light_source = Environment.REFLECTION_SOURCE_BG
+
+		match glow_quality:
+			GLOW_OFF:
+				env.glow_enabled = false
+			GLOW_LOW:
+				env.glow_enabled = true
+				env.glow_intensity = 0.52
+				env.glow_strength = 0.95
+				env.glow_bloom = 0.08
+			_:
+				env.glow_enabled = true
+				env.glow_intensity = 0.68
+				env.glow_strength = 1.0
+				env.glow_bloom = 0.16
+
+		if env.sky != null:
+			match sky_quality:
+				SKY_LOW:
+					env.sky.radiance_size = Sky.RADIANCE_SIZE_64
+				SKY_MEDIUM:
+					env.sky.radiance_size = Sky.RADIANCE_SIZE_128
+				_:
+					env.sky.radiance_size = Sky.RADIANCE_SIZE_256
+			if env.sky.sky_material is ShaderMaterial:
+				(env.sky.sky_material as ShaderMaterial).set_shader_parameter(
+					"sky_quality",
+					sky_quality
+				)
+
+	var dir_light: DirectionalLight3D = root_node.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	if dir_light != null:
+		match shadows_quality:
+			SHADOWS_OFF:
+				dir_light.shadow_enabled = false
+			SHADOWS_LOW:
+				dir_light.shadow_enabled = true
+				dir_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+				dir_light.directional_shadow_max_distance = 750.0
+			SHADOWS_MEDIUM:
+				dir_light.shadow_enabled = true
+				dir_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				dir_light.directional_shadow_max_distance = 1600.0
+			_:
+				dir_light.shadow_enabled = true
+				dir_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+				dir_light.directional_shadow_max_distance = 2500.0
+
+	var reflection_probe: ReflectionProbe = root_node.get_node_or_null("ReflectionProbe") as ReflectionProbe
+	if reflection_probe != null:
+		reflection_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+		reflection_probe.visible = reflections_quality > REFLECTIONS_OFF
 
 
 func set_selected_ship_index(index: int) -> void:
-	selected_ship_index = clampi(index, 0, 2)
+	selected_ship_index = clamp_ship_index(index)
 	save_settings()
 
 
@@ -704,49 +1375,6 @@ func _load_flight_bindings(config: ConfigFile) -> void:
 			_replace_flight_binding(action_name, controller_slot, binding_event)
 
 
-func get_ship_archetype(index: int) -> ShipArchetype:
-	match clampi(index, 0, SHIP_ARCHETYPE_COUNT - 1):
-		0:
-			return ShipArchetype.new(
-				"Interceptor",
-				"Ultra-Agile Dogfighter",
-				10,
-				8,
-				6,
-				1.30,
-				1.05,
-				75.0,
-				75.0,
-				1
-			)
-		1:
-			return ShipArchetype.new(
-				"Striker",
-				"High-Speed Sprinter",
-				8,
-				10,
-				6,
-				1.05,
-				1.30,
-				75.0,
-				75.0,
-				1
-			)
-		_:
-			return ShipArchetype.new(
-				"Bastion",
-				"Heavy Armored Gunship",
-				7,
-				7,
-				10,
-				0.90,
-				0.90,
-				140.0,
-				140.0,
-				2
-			)
-
-
 func save_settings() -> void:
 	var config: ConfigFile = ConfigFile.new()
 
@@ -773,7 +1401,32 @@ func save_settings() -> void:
 	config.set_value("display", "resolution", resolution)
 	config.set_value("display", "fps_limit", fps_limit)
 	config.set_value("display", "show_fps_counter", show_fps_counter)
-	config.set_value("ship", "selected_ship_index", clampi(selected_ship_index, 0, 2))
+
+	config.set_value("graphics", "quality_preset", quality_preset)
+	config.set_value("graphics", "render_scale_index", render_scale_index)
+	config.set_value("graphics", "shadows_quality", shadows_quality)
+	config.set_value("graphics", "gi_sdfgi_enabled", gi_sdfgi_enabled)
+	config.set_value("graphics", "reflections_quality", reflections_quality)
+	config.set_value("graphics", "glow_quality", glow_quality)
+	config.set_value("graphics", "aa_mode", aa_mode)
+	config.set_value("graphics", "sky_quality", sky_quality)
+	config.set_value("graphics", "particles_quality", particles_quality)
+
+	config.set_value("ship", "selected_ship_index", clamp_ship_index(selected_ship_index))
+	config.set_value("session", "dm_time_limit_sec", dm_time_limit_sec)
+	config.set_value("session", "dm_kill_limit", dm_kill_limit)
+	config.set_value("session", "dm_spawn_protection_sec", dm_spawn_protection_sec)
+	config.set_value("session", "dm_moon_density", dm_moon_density)
+	config.set_value("session", "dm_powerup_gates_enabled", dm_powerup_gates_enabled)
+	config.set_value("session", "race_checkpoint_count", race_checkpoint_count)
+	config.set_value("session", "race_time_limit_sec", race_time_limit_sec)
+	config.set_value("session", "race_weapons_enabled", race_weapons_enabled)
+	config.set_value("session", "race_moon_density", race_moon_density)
+	config.set_value("session", "race_powerup_gates_enabled", race_powerup_gates_enabled)
+	config.set_value("session", "test_hub_protection", test_hub_protection)
+	config.set_value("session", "test_dummy_auto_respawn", test_dummy_auto_respawn)
+	config.set_value("session", "test_lock_turret_enabled", test_lock_turret_enabled)
+	config.set_value("session", "test_infinite_ammo", test_infinite_ammo)
 	config.set_value("controls", "flight_bindings", _flight_bindings)
 
 	var err: Error = config.save(SAVE_PATH)
@@ -839,7 +1492,7 @@ func _read_fps_limit(
 	key: String,
 	default_value: int
 ) -> int:
-	var loaded_fps_limit: int = _read_int(config, section, key, default_value, 0, 240)
+	var loaded_fps_limit: int = _read_int(config, section, key, default_value, 0, 1000)
 	if not GRAPHICS_FPS_LIMITS.has(loaded_fps_limit):
 		return default_value
 	return loaded_fps_limit

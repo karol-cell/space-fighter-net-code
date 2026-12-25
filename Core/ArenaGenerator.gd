@@ -26,6 +26,9 @@ const MOON_YIELD_INTERVAL: int = 16
 const POWER_GATE_MIN_RADIUS: float = 155.0
 const POWER_GATE_MAX_RADIUS: float = 470.0
 const POWER_GATE_MIN_CLEARANCE: float = 42.0
+const DM_OUTER_SPAWN_RADIUS: float = 610.0
+const DM_BOUNDARY_SHELL_RADIUS: float = 650.0
+const DM_SPAWN_POINT_COUNT: int = 16
 const MAX_ATTEMPTS: int = 150
 
 var checkpoint_gates: Array[FPVGate] = []
@@ -41,9 +44,15 @@ var _all_gate_positions: Array[Vector3] = []
 var _all_gate_radii: Array[float] = []
 var _canonical_moon_mesh: ArrayMesh
 var _moon_material: StandardMaterial3D
+var _moon_normal_texture: NoiseTexture2D
 
 
-func generate_arena(match_seed: int, generated_arena: Node3D) -> bool:
+func generate_arena(
+	match_seed: int,
+	generated_arena: Node3D,
+	moon_density: int = 1,
+	powerups_enabled: bool = true
+) -> bool:
 	var tree: SceneTree = generated_arena.get_tree()
 	if tree == null:
 		push_error("ArenaGenerator requires the generated arena to be inside the scene tree.")
@@ -62,6 +71,7 @@ func generate_arena(match_seed: int, generated_arena: Node3D) -> bool:
 	_all_gate_radii.clear()
 	_canonical_moon_mesh = null
 	_moon_material = null
+	_moon_normal_texture = null
 
 	progress_updated.emit(15.0, "Synthesizing lunar terrain & crater textures...")
 	await tree.process_frame
@@ -96,24 +106,171 @@ func generate_arena(match_seed: int, generated_arena: Node3D) -> bool:
 
 	progress_updated.emit(70.0, "Populating inner asteroid & moon field...")
 	await tree.process_frame
-	var moons_generated: bool = await _generate_moons(moon_field, tree)
+	var moons_generated: bool = await _generate_moons(moon_field, tree, moon_density, MOON_MIN_CENTER_RADIUS)
 	if not moons_generated:
 		return false
 
-	progress_updated.emit(90.0, "Calibrating shield & hull power-up gates...")
-	await tree.process_frame
-	var power_gates_generated: bool = await _generate_power_up_gates(
-		power_up_zone,
-		tree
-	)
-	if not power_gates_generated:
-		return false
+	if powerups_enabled:
+		progress_updated.emit(90.0, "Calibrating shield & hull power-up gates...")
+		await tree.process_frame
+		var power_gates_generated: bool = await _generate_power_up_gates(
+			power_up_zone,
+			tree,
+			POWER_GATE_MIN_RADIUS,
+			POWER_GATE_MAX_RADIUS
+		)
+		if not power_gates_generated:
+			return false
 
 	_generate_spawn_transforms(spawn_hub)
 	progress_updated.emit(100.0, "Sector ready")
 	var elapsed_ms: int = Time.get_ticks_msec() - start_time
 	print("[ArenaGenerator] Built arena seed=%d in %d ms" % [match_seed, elapsed_ms])
 	return true
+
+
+func generate_deathmatch_arena(
+	match_seed: int,
+	generated_arena: Node3D,
+	moon_density: int = 1,
+	powerups_enabled: bool = true
+) -> bool:
+	var tree: SceneTree = generated_arena.get_tree()
+	if tree == null:
+		push_error("ArenaGenerator requires the generated arena to be inside the scene tree.")
+		return false
+
+	var start_time: int = Time.get_ticks_msec()
+	_rng.seed = match_seed
+	checkpoint_gates.clear()
+	spawn_transforms.clear()
+	_checkpoint_positions.clear()
+	_moon_positions.clear()
+	_moon_radii.clear()
+	_power_gate_positions.clear()
+	_power_gate_radii.clear()
+	_all_gate_positions.clear()
+	_all_gate_radii.clear()
+	_canonical_moon_mesh = null
+	_moon_material = null
+	_moon_normal_texture = null
+
+	progress_updated.emit(15.0, "Synthesizing combat sector lunar terrain...")
+	await tree.process_frame
+	if not _build_moon_assets():
+		return false
+
+	var outer_spawn_zone: Node3D = Node3D.new()
+	outer_spawn_zone.name = "OuterSpawnSphere"
+	generated_arena.add_child(outer_spawn_zone)
+
+	var moon_field: Node3D = Node3D.new()
+	moon_field.name = "InnerMoonSphere"
+	generated_arena.add_child(moon_field)
+
+	var power_up_zone: Node3D = Node3D.new()
+	power_up_zone.name = "InnerPowerUpGates"
+	generated_arena.add_child(power_up_zone)
+
+	progress_updated.emit(45.0, "Generating inner combat sphere moons...")
+	await tree.process_frame
+	var moons_generated: bool = await _generate_moons(moon_field, tree, moon_density, 36.0)
+	if not moons_generated:
+		return false
+
+	if powerups_enabled:
+		progress_updated.emit(78.0, "Deploying inner sphere tactical power-up gates...")
+		await tree.process_frame
+		var power_gates_generated: bool = await _generate_power_up_gates(
+			power_up_zone,
+			tree,
+			55.0,
+			POWER_GATE_MAX_RADIUS
+		)
+		if not power_gates_generated:
+			return false
+
+	progress_updated.emit(92.0, "Calibrating outer spawn sphere perimeter...")
+	await tree.process_frame
+	_create_outer_deathmatch_shell(outer_spawn_zone)
+	_generate_deathmatch_outer_spawns(outer_spawn_zone)
+	progress_updated.emit(100.0, "Deathmatch sector ready")
+	var elapsed_ms: int = Time.get_ticks_msec() - start_time
+	print("[ArenaGenerator] Built 2-sphere Deathmatch arena seed=%d in %d ms" % [match_seed, elapsed_ms])
+	return true
+
+
+func _create_outer_deathmatch_shell(parent: Node3D) -> void:
+	var shell_mesh: SphereMesh = SphereMesh.new()
+	shell_mesh.radius = DM_BOUNDARY_SHELL_RADIUS
+	shell_mesh.height = DM_BOUNDARY_SHELL_RADIUS * 2.0
+	shell_mesh.radial_segments = 20
+	shell_mesh.rings = 10
+
+	var wire_material: StandardMaterial3D = StandardMaterial3D.new()
+	wire_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wire_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wire_material.albedo_color = Color(1.0, 0.34, 0.20, 0.16)
+	wire_material.emission_enabled = true
+	wire_material.emission = Color(1.0, 0.28, 0.14)
+	wire_material.emission_energy_multiplier = 0.75
+
+	var faces: PackedVector3Array = shell_mesh.get_faces()
+	var wire_mesh: ImmediateMesh = ImmediateMesh.new()
+	wire_mesh.surface_begin(Mesh.PRIMITIVE_LINES, wire_material)
+	var seen_edges: Dictionary[String, bool] = {}
+	for face_index: int in range(0, faces.size(), 3):
+		for edge_index: int in range(3):
+			var start_vertex: Vector3 = faces[face_index + edge_index]
+			var end_vertex: Vector3 = faces[face_index + ((edge_index + 1) % 3)]
+			var start_key: String = _sphere_vertex_key(start_vertex)
+			var end_key: String = _sphere_vertex_key(end_vertex)
+			var edge_key: String = start_key + "|" + end_key
+			var reverse_edge_key: String = end_key + "|" + start_key
+			if seen_edges.has(edge_key) or seen_edges.has(reverse_edge_key):
+				continue
+			seen_edges[edge_key] = true
+			wire_mesh.surface_add_vertex(start_vertex)
+			wire_mesh.surface_add_vertex(end_vertex)
+	wire_mesh.surface_end()
+
+	var wire_instance: MeshInstance3D = MeshInstance3D.new()
+	wire_instance.name = "OuterPerimeterWireframe"
+	wire_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wire_instance.mesh = wire_mesh
+	parent.add_child(wire_instance)
+
+
+func _generate_deathmatch_outer_spawns(parent: Node3D) -> void:
+	var golden_angle: float = PI * (3.0 - sqrt(5.0))
+	for i: int in range(DM_SPAWN_POINT_COUNT):
+		var y: float = 1.0 - (float(i) / float(DM_SPAWN_POINT_COUNT - 1)) * 1.75 + 0.0
+		y = clampf(1.0 - (2.0 * (float(i) + 0.5) / float(DM_SPAWN_POINT_COUNT)), -0.88, 0.88)
+		var r_xz: float = sqrt(maxf(0.0, 1.0 - y * y))
+		var theta: float = golden_angle * float(i)
+		var unit_dir: Vector3 = Vector3(cos(theta) * r_xz, y, sin(theta) * r_xz).normalized()
+		var spawn_pos: Vector3 = unit_dir * DM_OUTER_SPAWN_RADIUS
+
+		# Push outward slightly if any moon happens to sit near the outer shell
+		for m_idx: int in range(_moon_positions.size()):
+			var clearance: float = _moon_radii[m_idx] + 28.0
+			if spawn_pos.distance_to(_moon_positions[m_idx]) < clearance:
+				var push_dir: Vector3 = (spawn_pos - _moon_positions[m_idx]).normalized()
+				if push_dir.length_squared() < 0.01:
+					push_dir = unit_dir
+				spawn_pos = _moon_positions[m_idx] + push_dir * clearance
+
+		var inward_dir: Vector3 = (Vector3.ZERO - spawn_pos).normalized()
+		var spawn_transform: Transform3D = Transform3D(
+			Basis.looking_at(inward_dir, _safe_up_for_direction(inward_dir)),
+			spawn_pos
+		)
+		spawn_transforms.append(spawn_transform)
+
+		var marker: Marker3D = Marker3D.new()
+		marker.name = "OuterSpawnPoint%02d" % (i + 1)
+		marker.transform = spawn_transform
+		parent.add_child(marker)
 
 
 func generate_player_routes(
@@ -313,16 +470,22 @@ func _build_moon_assets() -> bool:
 	crater_texture.noise = crater_noise
 	crater_texture.color_ramp = crater_ramp
 	_moon_material.albedo_texture = crater_texture
-	var crater_normal_texture: NoiseTexture2D = NoiseTexture2D.new()
-	crater_normal_texture.width = 256
-	crater_normal_texture.height = 256
-	crater_normal_texture.noise = crater_noise
-	crater_normal_texture.color_ramp = crater_ramp
-	crater_normal_texture.as_normal_map = true
-	_moon_material.normal_enabled = true
-	_moon_material.normal_texture = crater_normal_texture
+	_moon_normal_texture = NoiseTexture2D.new()
+	_moon_normal_texture.width = 256
+	_moon_normal_texture.height = 256
+	_moon_normal_texture.noise = crater_noise
+	_moon_normal_texture.color_ramp = crater_ramp
+	_moon_normal_texture.as_normal_map = true
+	_moon_material.normal_texture = _moon_normal_texture
 	_moon_material.normal_scale = 4.0
+	refresh_graphics_quality()
 	return true
+
+
+func refresh_graphics_quality() -> void:
+	if _moon_material == null:
+		return
+	_moon_material.normal_enabled = SettingsManager.are_moon_normal_maps_enabled()
 
 
 func _build_canonical_moon_mesh(mesh_nodes: Array[Node], moon_root: Node3D) -> bool:
@@ -571,16 +734,29 @@ func _is_checkpoint_position_clear(candidate: Vector3) -> bool:
 	return true
 
 
-func _generate_moons(parent: Node3D, tree: SceneTree) -> bool:
-	var moon_count: int = _rng.randi_range(120, 150)
+func _generate_moons(
+	parent: Node3D,
+	tree: SceneTree,
+	moon_density: int = 1,
+	min_center_radius: float = MOON_MIN_CENTER_RADIUS
+) -> bool:
+	var min_moons: int = 120
+	var max_moons: int = 150
+	if moon_density <= 0:
+		min_moons = 68
+		max_moons = 88
+	elif moon_density >= 2:
+		min_moons = 155
+		max_moons = 182
+	var moon_count: int = _rng.randi_range(min_moons, max_moons)
 	for moon_index: int in range(moon_count):
 		var moon_scale: float = _rng.randf_range(0.45, 2.45)
 		var moon_radius: float = CANONICAL_MOON_RADIUS * moon_scale
 		var candidate: Vector3 = Vector3.ZERO
 		var accepted: bool = false
 		for _attempt: int in range(MOON_MAX_ATTEMPTS):
-			candidate = _random_moon_position()
-			if _is_moon_position_clear(candidate, moon_radius):
+			candidate = _random_moon_position(min_center_radius)
+			if _is_moon_position_clear(candidate, moon_radius, min_center_radius):
 				accepted = true
 				break
 
@@ -625,8 +801,12 @@ func _generate_moons(parent: Node3D, tree: SceneTree) -> bool:
 	return true
 
 
-func _is_moon_position_clear(candidate: Vector3, moon_radius: float) -> bool:
-	if candidate.length() < MOON_MIN_CENTER_RADIUS:
+func _is_moon_position_clear(
+	candidate: Vector3,
+	moon_radius: float,
+	min_center_radius: float = MOON_MIN_CENTER_RADIUS
+) -> bool:
+	if candidate.length() < min_center_radius:
 		return false
 
 	for index: int in range(_moon_positions.size()):
@@ -646,7 +826,7 @@ func _is_moon_position_clear(candidate: Vector3, moon_radius: float) -> bool:
 	return true
 
 
-func _random_moon_position() -> Vector3:
+func _random_moon_position(min_center_radius: float = MOON_MIN_RADIUS) -> Vector3:
 	var direction: Vector3 = Vector3(
 		_rng.randfn(),
 		_rng.randfn(),
@@ -654,7 +834,8 @@ func _random_moon_position() -> Vector3:
 	)
 	if direction.length_squared() < 0.000001:
 		direction = Vector3.UP
-	var minimum_radius_cubed: float = pow(MOON_MIN_RADIUS, 3.0)
+	var min_r: float = maxf(36.0, min_center_radius)
+	var minimum_radius_cubed: float = pow(min_r, 3.0)
 	var maximum_radius_cubed: float = pow(MOON_MAX_RADIUS, 3.0)
 	var radius: float = pow(
 		_rng.randf_range(minimum_radius_cubed, maximum_radius_cubed),
@@ -663,8 +844,13 @@ func _random_moon_position() -> Vector3:
 	return direction.normalized() * radius
 
 
-func _generate_power_up_gates(parent: Node3D, tree: SceneTree) -> bool:
-	var gate_count: int = _rng.randi_range(14, 18)
+func _generate_power_up_gates(
+	parent: Node3D,
+	tree: SceneTree,
+	min_gate_radius: float = POWER_GATE_MIN_RADIUS,
+	max_gate_radius: float = POWER_GATE_MAX_RADIUS
+) -> bool:
+	var gate_count: int = _rng.randi_range(15, 20)
 	var powerup_types: Array[int] = [
 		FPVGate.GateType.SHIELD,
 		FPVGate.GateType.HEALTH,
@@ -686,8 +872,8 @@ func _generate_power_up_gates(parent: Node3D, tree: SceneTree) -> bool:
 		var accepted: bool = false
 		for _attempt: int in range(MAX_ATTEMPTS):
 			candidate = _random_sphere_position(
-				POWER_GATE_MIN_RADIUS,
-				POWER_GATE_MAX_RADIUS
+				min_gate_radius,
+				max_gate_radius
 			)
 			if _is_power_gate_position_clear(candidate, gate_radius):
 				accepted = true

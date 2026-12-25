@@ -1,9 +1,54 @@
 class_name SettingsMenu
 extends Control
 
-## Settings panel for configuring mouse, gamepad, FOV, and camera shake.
+## Three-tab settings panel:
+## 1. CONTROLS & AXES (Mouse Virtual Joystick & FPV Mode 2 Gamepad)
+## 2. DISPLAY & GRAPHICS (Window/Resolution/FPS/FOV/Shake + Staged 3D Quality & Performance)
+## 3. KEYBINDS (Dual Keyboard/Mouse & Controller Action Mappings)
 
 signal closed
+
+enum SettingsTab { CONTROLS, GRAPHICS, KEYBINDS }
+
+enum GraphicsSetting {
+	WINDOW_MODE,
+	RESOLUTION,
+	FPS_LIMIT,
+	QUALITY_PRESET,
+	RENDER_SCALE,
+	SHADOWS,
+	GI_SDFGI,
+	REFLECTIONS,
+	GLOW,
+	ANTI_ALIASING,
+	SKYBOX,
+	PARTICLES
+}
+
+const TAB_TITLES: Array[String] = [
+	"CONTROLS & AXES",
+	"DISPLAY & GRAPHICS",
+	"KEYBINDS"
+]
+const GRAPHICS_WINDOW_MODE_LABELS: Array[String] = ["WINDOWED", "FULLSCREEN", "BORDERLESS"]
+const QUALITY_PRESET_LABELS: Array[String] = [
+	"POTATO",
+	"MEDIUM",
+	"HIGH",
+	"ULTRA",
+	"CUSTOM"
+]
+const RENDER_SCALE_LABELS: Array[String] = ["50%", "67%", "75%", "85%", "100%"]
+const SHADOWS_LABELS: Array[String] = ["OFF", "LOW", "MEDIUM", "HIGH"]
+const ON_OFF_LABELS: Array[String] = ["OFF", "ON"]
+const REFLECTIONS_LABELS: Array[String] = ["OFF", "MEDIUM", "HIGH"]
+const GLOW_LABELS: Array[String] = ["OFF", "LOW", "HIGH"]
+const AA_LABELS: Array[String] = ["OFF", "FXAA", "MSAA 2X", "MSAA 4X"]
+const LOW_MED_HIGH_LABELS: Array[String] = ["LOW", "MEDIUM", "HIGH"]
+
+const COLOR_ACTIVE_VALUE: Color = Color(0.2, 0.9, 1.0)
+const COLOR_PENDING_VALUE: Color = Color(1.0, 0.72, 0.24)
+const COLOR_SECTION_HEADER: Color = Color(0.2, 0.85, 1.0)
 
 @onready var chk_invert_mouse_pitch: CheckBox = %ChkInvertMousePitch
 @onready var chk_mouse_x_mode: CheckBox = %ChkMouseXMode
@@ -31,14 +76,43 @@ signal closed
 @onready var sld_shake_scale: HSlider = %SldShakeScale
 @onready var lbl_shake_scale: Label = %LblShakeScale
 
+@onready var panel_container: PanelContainer = $CenterContainer/PanelContainer
+@onready var main_vbox: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/VBoxContainer
+@onready var scroll_container: ScrollContainer = $CenterContainer/PanelContainer/MarginContainer/VBoxContainer/ScrollContainer
 @onready var settings_content: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/VBoxContainer/ScrollContainer/SettingsContent
+@onready var button_row: HBoxContainer = $CenterContainer/PanelContainer/MarginContainer/VBoxContainer/ButtonRow
 @onready var btn_reset: Button = %BtnReset
 @onready var btn_close: Button = %BtnClose
+
+var _current_tab: SettingsTab = SettingsTab.CONTROLS
+var _tab_buttons: Array[Button] = []
+var _tab_containers: Array[VBoxContainer] = []
+var _tab_controls: VBoxContainer = null
+var _tab_graphics: VBoxContainer = null
+var _tab_keybinds: VBoxContainer = null
 
 var _sld_mouse_sens_h: HSlider = null
 var _lbl_mouse_sens_h: Label = null
 var _sld_mouse_sens_v: HSlider = null
 var _lbl_mouse_sens_v: Label = null
+
+var _pending_window_mode: int = SettingsManager.DEFAULT_WINDOW_MODE
+var _pending_resolution: Vector2i = SettingsManager.DEFAULT_RESOLUTION
+var _pending_fps_limit: int = SettingsManager.DEFAULT_FPS_LIMIT
+var _pending_quality_preset: int = SettingsManager.QUALITY_PRESET_MEDIUM
+var _pending_render_scale_index: int = 3
+var _pending_shadows_quality: int = SettingsManager.SHADOWS_LOW
+var _pending_gi_sdfgi_enabled: bool = false
+var _pending_reflections_quality: int = SettingsManager.REFLECTIONS_OFF
+var _pending_glow_quality: int = SettingsManager.GLOW_LOW
+var _pending_aa_mode: int = SettingsManager.AA_FXAA
+var _pending_sky_quality: int = SettingsManager.SKY_MEDIUM
+var _pending_particles_quality: int = SettingsManager.PARTICLES_MEDIUM
+
+var _graphics_value_labels: Dictionary = {}
+var _graphics_status_label: Label = null
+var _btn_apply_graphics: Button = null
+var _graphics_counter_toggle: CheckButton = null
 
 var _previous_focus_owner: Control = null
 var _binding_buttons: Array[Button] = []
@@ -50,21 +124,31 @@ var _rebinding_button: Button = null
 
 
 func _ready() -> void:
-	_build_mouse_axis_sliders()
-	_build_keybind_controls()
-	_configure_menu_focus()
+	_sync_pending_graphics_from_active()
+	_build_tabbed_layout()
 	_connect_signals()
 	SettingsManager.settings_changed.connect(_update_ui_from_settings)
 	_update_ui_from_settings()
+	_select_tab(SettingsTab.CONTROLS, false)
 
 
 func open() -> void:
 	_previous_focus_owner = get_viewport().gui_get_focus_owner()
+	_sync_pending_graphics_from_active()
+	_update_graphics_controls_ui()
 	visible = true
-	chk_invert_mouse_pitch.grab_focus()
+	_configure_menu_focus()
+	if int(_current_tab) < _tab_buttons.size() and is_instance_valid(_tab_buttons[int(_current_tab)]):
+		_tab_buttons[int(_current_tab)].grab_focus()
+	else:
+		chk_invert_mouse_pitch.grab_focus()
 
 
 func close() -> void:
+	if not _rebinding_action.is_empty():
+		_cancel_rebinding()
+	_sync_pending_graphics_from_active()
+	_update_graphics_controls_ui()
 	visible = false
 	closed.emit()
 	if is_instance_valid(_previous_focus_owner) and _previous_focus_owner.is_visible_in_tree():
@@ -73,10 +157,23 @@ func close() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not visible or not event.is_action_pressed("ui_cancel"):
+	if not visible or not _rebinding_action.is_empty():
 		return
-	close()
-	get_viewport().set_input_as_handled()
+
+	if event is InputEventJoypadButton:
+		var joy_btn: InputEventJoypadButton = event as InputEventJoypadButton
+		if joy_btn.pressed and joy_btn.button_index == JOY_BUTTON_LEFT_SHOULDER:
+			_cycle_tab(-1)
+			get_viewport().set_input_as_handled()
+			return
+		if joy_btn.pressed and joy_btn.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+			_cycle_tab(1)
+			get_viewport().set_input_as_handled()
+			return
+
+	if event.is_action_pressed("ui_cancel"):
+		close()
+		get_viewport().set_input_as_handled()
 
 
 func _input(event: InputEvent) -> void:
@@ -119,6 +216,111 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
+func _build_tabbed_layout() -> void:
+	if is_instance_valid(panel_container):
+		panel_container.custom_minimum_size = Vector2(840.0, 610.0)
+	if is_instance_valid(scroll_container):
+		scroll_container.custom_minimum_size = Vector2(780.0, 410.0)
+
+	var tab_bar_row: HBoxContainer = HBoxContainer.new()
+	tab_bar_row.name = "TabBarRow"
+	tab_bar_row.add_theme_constant_override("separation", 10)
+	main_vbox.add_child(tab_bar_row)
+	main_vbox.move_child(tab_bar_row, scroll_container.get_index())
+
+	for tab_idx: int in range(TAB_TITLES.size()):
+		var tab_btn: Button = Button.new()
+		tab_btn.name = "TabButton%d" % tab_idx
+		tab_btn.text = TAB_TITLES[tab_idx]
+		tab_btn.toggle_mode = true
+		tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab_btn.custom_minimum_size = Vector2(0.0, 40.0)
+		tab_btn.pressed.connect(_on_tab_button_pressed.bind(tab_idx as SettingsTab))
+		tab_bar_row.add_child(tab_btn)
+		_tab_buttons.append(tab_btn)
+
+	var display_heading: Control = settings_content.get_node_or_null("DisplayHeading") as Control
+	var base_fov_row: Control = settings_content.get_node_or_null("BaseFovRow") as Control
+	var shake_scale_row: Control = settings_content.get_node_or_null("ShakeScaleRow") as Control
+	var gamepad_heading: Control = settings_content.get_node_or_null("GamepadHeading") as Control
+
+	var existing_children: Array[Node] = []
+	for child: Node in settings_content.get_children():
+		existing_children.append(child)
+
+	_tab_controls = _make_tab_vbox("ControlsTab")
+	_tab_graphics = _make_tab_vbox("DisplayGraphicsTab")
+	_tab_keybinds = _make_tab_vbox("KeybindsTab")
+	settings_content.add_child(_tab_controls)
+	settings_content.add_child(_tab_graphics)
+	settings_content.add_child(_tab_keybinds)
+	_tab_containers = [_tab_controls, _tab_graphics, _tab_keybinds]
+
+	for node: Node in existing_children:
+		if node == display_heading or node == base_fov_row or node == shake_scale_row:
+			continue
+		if node == gamepad_heading:
+			_tab_controls.add_child(HSeparator.new())
+		node.reparent(_tab_controls)
+
+	_build_mouse_axis_sliders()
+	_build_display_and_graphics_tab(display_heading, base_fov_row, shake_scale_row)
+	_build_keybind_controls()
+
+	_graphics_status_label = Label.new()
+	_graphics_status_label.name = "GraphicsStatusLabel"
+	_graphics_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_graphics_status_label.add_theme_font_size_override("font_size", 12)
+	main_vbox.add_child(_graphics_status_label)
+	main_vbox.move_child(_graphics_status_label, button_row.get_index())
+
+	_btn_apply_graphics = Button.new()
+	_btn_apply_graphics.name = "BtnApplyGraphics"
+	_btn_apply_graphics.text = "APPLY"
+	_btn_apply_graphics.custom_minimum_size = Vector2(160.0, 38.0)
+	_btn_apply_graphics.pressed.connect(_on_apply_graphics_pressed)
+	button_row.add_child(_btn_apply_graphics)
+	button_row.move_child(_btn_apply_graphics, 0)
+
+
+func _make_tab_vbox(node_name: String) -> VBoxContainer:
+	var box: VBoxContainer = VBoxContainer.new()
+	box.name = node_name
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 7)
+	return box
+
+
+func _on_tab_button_pressed(tab: SettingsTab) -> void:
+	if not _rebinding_action.is_empty():
+		_cancel_rebinding()
+	_select_tab(tab, true)
+
+
+func _cycle_tab(direction: int) -> void:
+	if not _rebinding_action.is_empty():
+		_cancel_rebinding()
+	var next_idx: int = posmod(int(_current_tab) + direction, _tab_containers.size())
+	_select_tab(next_idx as SettingsTab, true)
+
+
+func _select_tab(tab: SettingsTab, grab_tab_focus: bool) -> void:
+	_current_tab = tab
+	for idx: int in range(_tab_containers.size()):
+		var is_active: bool = idx == int(tab)
+		_tab_containers[idx].visible = is_active
+		if idx < _tab_buttons.size():
+			var btn: Button = _tab_buttons[idx]
+			btn.set_pressed_no_signal(is_active)
+			btn.modulate = Color(1.0, 1.0, 1.0, 1.0) if is_active else Color(0.72, 0.82, 0.90, 0.85)
+	if is_instance_valid(scroll_container):
+		scroll_container.scroll_vertical = 0
+	_update_graphics_controls_ui()
+	_configure_menu_focus()
+	if grab_tab_focus and int(tab) < _tab_buttons.size():
+		_tab_buttons[int(tab)].grab_focus()
+
+
 func _build_mouse_axis_sliders() -> void:
 	var legacy_row: Control = sld_mouse_sens.get_parent() as Control
 	var insert_index: int = 3
@@ -126,11 +328,17 @@ func _build_mouse_axis_sliders() -> void:
 		insert_index = legacy_row.get_index() + 1
 		legacy_row.visible = false
 
-	var h_pair: Array[Control] = _create_mouse_axis_row("Horizontal mouse sensitivity", insert_index)
+	var h_pair: Array[Control] = _create_mouse_axis_row(
+		"Horizontal mouse sensitivity",
+		insert_index
+	)
 	_sld_mouse_sens_h = h_pair[0] as HSlider
 	_lbl_mouse_sens_h = h_pair[1] as Label
 
-	var v_pair: Array[Control] = _create_mouse_axis_row("Vertical mouse sensitivity", insert_index + 1)
+	var v_pair: Array[Control] = _create_mouse_axis_row(
+		"Vertical mouse sensitivity",
+		insert_index + 1
+	)
 	_sld_mouse_sens_v = v_pair[0] as HSlider
 	_lbl_mouse_sens_v = v_pair[1] as Label
 
@@ -139,7 +347,7 @@ func _create_mouse_axis_row(label_text: String, child_index: int) -> Array[Contr
 	var row: HBoxContainer = HBoxContainer.new()
 	var title_label: Label = Label.new()
 	title_label.text = label_text
-	title_label.custom_minimum_size = Vector2(190.0, 0.0)
+	title_label.custom_minimum_size = Vector2(220.0, 0.0)
 	row.add_child(title_label)
 
 	var slider: HSlider = HSlider.new()
@@ -150,43 +358,423 @@ func _create_mouse_axis_row(label_text: String, child_index: int) -> Array[Contr
 	row.add_child(slider)
 
 	var value_label: Label = Label.new()
-	value_label.custom_minimum_size = Vector2(60.0, 0.0)
+	value_label.custom_minimum_size = Vector2(64.0, 0.0)
 	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(value_label)
 
-	settings_content.add_child(row)
-	settings_content.move_child(row, child_index)
+	_tab_controls.add_child(row)
+	_tab_controls.move_child(row, child_index)
 	return [slider, value_label]
 
 
-func _build_keybind_controls() -> void:
+func _build_display_and_graphics_tab(
+	display_heading: Control,
+	base_fov_row: Control,
+	shake_scale_row: Control
+) -> void:
+	if display_heading != null:
+		display_heading.reparent(_tab_graphics)
+		if display_heading is Label:
+			(display_heading as Label).text = "DISPLAY & CAMERA"
+	else:
+		_tab_graphics.add_child(_make_section_heading("DISPLAY & CAMERA"))
+
+	_add_graphics_selector_row("Display Mode", GraphicsSetting.WINDOW_MODE)
+	_add_graphics_selector_row("Resolution", GraphicsSetting.RESOLUTION)
+	_add_graphics_selector_row("FPS Limit", GraphicsSetting.FPS_LIMIT)
+
+	var counter_row: HBoxContainer = HBoxContainer.new()
+	_tab_graphics.add_child(counter_row)
+	var counter_title: Label = Label.new()
+	counter_title.text = "Show FPS Counter"
+	counter_title.custom_minimum_size = Vector2(235.0, 0.0)
+	counter_row.add_child(counter_title)
+
+	_graphics_counter_toggle = CheckButton.new()
+	_graphics_counter_toggle.text = "OFF"
+	_graphics_counter_toggle.toggled.connect(_on_fps_counter_toggled)
+	counter_row.add_child(_graphics_counter_toggle)
+
+	if base_fov_row != null:
+		base_fov_row.reparent(_tab_graphics)
+		var fov_title: Label = base_fov_row.get_node_or_null("BaseFovTitle") as Label
+		if fov_title != null:
+			fov_title.custom_minimum_size.x = 235.0
+	if shake_scale_row != null:
+		shake_scale_row.reparent(_tab_graphics)
+		var shake_title: Label = shake_scale_row.get_node_or_null("ShakeScaleTitle") as Label
+		if shake_title != null:
+			shake_title.custom_minimum_size.x = 235.0
+
+	_tab_graphics.add_child(HSeparator.new())
+	_tab_graphics.add_child(_make_section_heading("3D GRAPHICS & PERFORMANCE"))
+
+	var perf_hint: Label = Label.new()
+	perf_hint.text = "For 30–60+ FPS on MacBooks / integrated GPUs, choose LOW preset or 50%–67% 3D Render Scale."
+	perf_hint.add_theme_font_size_override("font_size", 12)
+	perf_hint.add_theme_color_override("font_color", Color(0.58, 0.76, 0.88))
+	_tab_graphics.add_child(perf_hint)
+
+	_add_graphics_selector_row("Quality Preset", GraphicsSetting.QUALITY_PRESET)
+	_add_graphics_selector_row("3D Render Scale", GraphicsSetting.RENDER_SCALE)
+	_add_graphics_selector_row("Shadows", GraphicsSetting.SHADOWS)
+	_add_graphics_selector_row("Global Illumination (SDFGI)", GraphicsSetting.GI_SDFGI)
+	_add_graphics_selector_row("Reflections (SSR & Probe)", GraphicsSetting.REFLECTIONS)
+	_add_graphics_selector_row("Glow & Bloom", GraphicsSetting.GLOW)
+	_add_graphics_selector_row("Anti-Aliasing", GraphicsSetting.ANTI_ALIASING)
+	_add_graphics_selector_row("Skybox & Nebula", GraphicsSetting.SKYBOX)
+	_add_graphics_selector_row("Particles & Smoke", GraphicsSetting.PARTICLES)
+
+
+func _make_section_heading(title_text: String) -> Label:
 	var heading: Label = Label.new()
-	heading.text = "CONTROLS / KEYBINDS"
-	heading.add_theme_color_override("font_color", Color(0.2, 0.85, 1.0))
+	heading.text = title_text
+	heading.add_theme_color_override("font_color", COLOR_SECTION_HEADER)
 	heading.add_theme_font_size_override("font_size", 18)
-	settings_content.add_child(heading)
+	return heading
+
+
+func _add_graphics_selector_row(
+	title_text: String,
+	setting_index: GraphicsSetting
+) -> void:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	_tab_graphics.add_child(row)
+
+	var title_label: Label = Label.new()
+	title_label.text = title_text
+	title_label.custom_minimum_size = Vector2(235.0, 0.0)
+	row.add_child(title_label)
+
+	var previous_button: Button = Button.new()
+	previous_button.text = "<"
+	previous_button.custom_minimum_size = Vector2(42.0, 34.0)
+	previous_button.pressed.connect(_cycle_pending_graphics_setting.bind(setting_index, -1))
+	row.add_child(previous_button)
+
+	var value_label: Label = Label.new()
+	value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	value_label.add_theme_font_size_override("font_size", 14)
+	row.add_child(value_label)
+	_graphics_value_labels[setting_index] = value_label
+
+	var next_button: Button = Button.new()
+	next_button.text = ">"
+	next_button.custom_minimum_size = Vector2(42.0, 34.0)
+	next_button.pressed.connect(_cycle_pending_graphics_setting.bind(setting_index, 1))
+	row.add_child(next_button)
+
+
+func _sync_pending_graphics_from_active() -> void:
+	_pending_window_mode = SettingsManager.window_mode
+	_pending_resolution = SettingsManager.resolution
+	_pending_fps_limit = SettingsManager.fps_limit
+	_pending_quality_preset = SettingsManager.quality_preset
+	_pending_render_scale_index = SettingsManager.render_scale_index
+	_pending_shadows_quality = SettingsManager.shadows_quality
+	_pending_gi_sdfgi_enabled = SettingsManager.gi_sdfgi_enabled
+	_pending_reflections_quality = SettingsManager.reflections_quality
+	_pending_glow_quality = SettingsManager.glow_quality
+	_pending_aa_mode = SettingsManager.aa_mode
+	_pending_sky_quality = SettingsManager.sky_quality
+	_pending_particles_quality = SettingsManager.particles_quality
+
+
+func _refresh_pending_preset_match() -> void:
+	_pending_quality_preset = SettingsManager.detect_matching_quality_preset({
+		"render_scale_index": _pending_render_scale_index,
+		"shadows_quality": _pending_shadows_quality,
+		"gi_sdfgi_enabled": _pending_gi_sdfgi_enabled,
+		"reflections_quality": _pending_reflections_quality,
+		"glow_quality": _pending_glow_quality,
+		"aa_mode": _pending_aa_mode,
+		"sky_quality": _pending_sky_quality,
+		"particles_quality": _pending_particles_quality
+	})
+
+
+func _has_pending_graphics_changes() -> bool:
+	return (
+		_pending_window_mode != SettingsManager.window_mode
+		or _pending_resolution != SettingsManager.resolution
+		or _pending_fps_limit != SettingsManager.fps_limit
+		or _pending_render_scale_index != SettingsManager.render_scale_index
+		or _pending_shadows_quality != SettingsManager.shadows_quality
+		or _pending_gi_sdfgi_enabled != SettingsManager.gi_sdfgi_enabled
+		or _pending_reflections_quality != SettingsManager.reflections_quality
+		or _pending_glow_quality != SettingsManager.glow_quality
+		or _pending_aa_mode != SettingsManager.aa_mode
+		or _pending_sky_quality != SettingsManager.sky_quality
+		or _pending_particles_quality != SettingsManager.particles_quality
+	)
+
+
+func _cycle_pending_graphics_setting(
+	setting_index: GraphicsSetting,
+	direction: int
+) -> void:
+	match setting_index:
+		GraphicsSetting.WINDOW_MODE:
+			_pending_window_mode = posmod(
+				_pending_window_mode + direction,
+				GRAPHICS_WINDOW_MODE_LABELS.size()
+			)
+		GraphicsSetting.RESOLUTION:
+			var resolution_index: int = SettingsManager.GRAPHICS_RESOLUTIONS.find(
+				_pending_resolution
+			)
+			if resolution_index < 0:
+				resolution_index = 0
+			resolution_index = posmod(
+				resolution_index + direction,
+				SettingsManager.GRAPHICS_RESOLUTIONS.size()
+			)
+			_pending_resolution = SettingsManager.GRAPHICS_RESOLUTIONS[resolution_index]
+		GraphicsSetting.FPS_LIMIT:
+			var fps_limit_index: int = SettingsManager.GRAPHICS_FPS_LIMITS.find(
+				_pending_fps_limit
+			)
+			if fps_limit_index < 0:
+				fps_limit_index = 0
+			fps_limit_index = posmod(
+				fps_limit_index + direction,
+				SettingsManager.GRAPHICS_FPS_LIMITS.size()
+			)
+			_pending_fps_limit = SettingsManager.GRAPHICS_FPS_LIMITS[fps_limit_index]
+		GraphicsSetting.QUALITY_PRESET:
+			var base_preset: int = _pending_quality_preset
+			if base_preset == SettingsManager.QUALITY_PRESET_CUSTOM:
+				base_preset = (
+					SettingsManager.QUALITY_PRESET_LOW
+					if direction > 0
+					else SettingsManager.QUALITY_PRESET_ULTRA
+				)
+			else:
+				base_preset = posmod(base_preset + direction, 4)
+			var preset_dict: Dictionary = SettingsManager.get_preset_graphics_dict(base_preset)
+			_pending_quality_preset = base_preset
+			_pending_render_scale_index = int(preset_dict["render_scale_index"])
+			_pending_shadows_quality = int(preset_dict["shadows_quality"])
+			_pending_gi_sdfgi_enabled = bool(preset_dict["gi_sdfgi_enabled"])
+			_pending_reflections_quality = int(preset_dict["reflections_quality"])
+			_pending_glow_quality = int(preset_dict["glow_quality"])
+			_pending_aa_mode = int(preset_dict["aa_mode"])
+			_pending_sky_quality = int(preset_dict["sky_quality"])
+			_pending_particles_quality = int(preset_dict["particles_quality"])
+		GraphicsSetting.RENDER_SCALE:
+			_pending_render_scale_index = posmod(
+				_pending_render_scale_index + direction,
+				RENDER_SCALE_LABELS.size()
+			)
+			_refresh_pending_preset_match()
+		GraphicsSetting.SHADOWS:
+			_pending_shadows_quality = posmod(
+				_pending_shadows_quality + direction,
+				SHADOWS_LABELS.size()
+			)
+			_refresh_pending_preset_match()
+		GraphicsSetting.GI_SDFGI:
+			_pending_gi_sdfgi_enabled = not _pending_gi_sdfgi_enabled
+			_refresh_pending_preset_match()
+		GraphicsSetting.REFLECTIONS:
+			_pending_reflections_quality = posmod(
+				_pending_reflections_quality + direction,
+				REFLECTIONS_LABELS.size()
+			)
+			_refresh_pending_preset_match()
+		GraphicsSetting.GLOW:
+			_pending_glow_quality = posmod(
+				_pending_glow_quality + direction,
+				GLOW_LABELS.size()
+			)
+			_refresh_pending_preset_match()
+		GraphicsSetting.ANTI_ALIASING:
+			_pending_aa_mode = posmod(
+				_pending_aa_mode + direction,
+				AA_LABELS.size()
+			)
+			_refresh_pending_preset_match()
+		GraphicsSetting.SKYBOX:
+			_pending_sky_quality = posmod(
+				_pending_sky_quality + direction,
+				LOW_MED_HIGH_LABELS.size()
+			)
+			_refresh_pending_preset_match()
+		GraphicsSetting.PARTICLES:
+			_pending_particles_quality = posmod(
+				_pending_particles_quality + direction,
+				LOW_MED_HIGH_LABELS.size()
+			)
+			_refresh_pending_preset_match()
+	_update_graphics_controls_ui()
+
+
+func _on_apply_graphics_pressed() -> void:
+	SettingsManager.apply_staged_display_and_graphics(
+		_pending_window_mode,
+		_pending_resolution,
+		_pending_fps_limit,
+		_pending_render_scale_index,
+		_pending_shadows_quality,
+		_pending_gi_sdfgi_enabled,
+		_pending_reflections_quality,
+		_pending_glow_quality,
+		_pending_aa_mode,
+		_pending_sky_quality,
+		_pending_particles_quality
+	)
+	_sync_pending_graphics_from_active()
+	_update_graphics_controls_ui()
+
+
+func _on_fps_counter_toggled(enabled: bool) -> void:
+	SettingsManager.set_show_fps_counter(enabled)
+
+
+func _set_graphics_label_state(
+	setting_key: GraphicsSetting,
+	text_value: String,
+	is_dirty: bool
+) -> void:
+	var lbl: Label = _graphics_value_labels.get(setting_key) as Label
+	if not is_instance_valid(lbl):
+		return
+	lbl.text = text_value
+	lbl.add_theme_color_override(
+		"font_color",
+		COLOR_PENDING_VALUE if is_dirty else COLOR_ACTIVE_VALUE
+	)
+
+
+func _update_graphics_controls_ui() -> void:
+	_set_graphics_label_state(
+		GraphicsSetting.WINDOW_MODE,
+		GRAPHICS_WINDOW_MODE_LABELS[clampi(_pending_window_mode, 0, GRAPHICS_WINDOW_MODE_LABELS.size() - 1)],
+		_pending_window_mode != SettingsManager.window_mode
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.RESOLUTION,
+		"%d x %d" % [_pending_resolution.x, _pending_resolution.y],
+		_pending_resolution != SettingsManager.resolution
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.FPS_LIMIT,
+		"UNLIMITED" if _pending_fps_limit == 0 else "%d FPS" % _pending_fps_limit,
+		_pending_fps_limit != SettingsManager.fps_limit
+	)
+
+	var quality_dirty: bool = (
+		_pending_render_scale_index != SettingsManager.render_scale_index
+		or _pending_shadows_quality != SettingsManager.shadows_quality
+		or _pending_gi_sdfgi_enabled != SettingsManager.gi_sdfgi_enabled
+		or _pending_reflections_quality != SettingsManager.reflections_quality
+		or _pending_glow_quality != SettingsManager.glow_quality
+		or _pending_aa_mode != SettingsManager.aa_mode
+		or _pending_sky_quality != SettingsManager.sky_quality
+		or _pending_particles_quality != SettingsManager.particles_quality
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.QUALITY_PRESET,
+		QUALITY_PRESET_LABELS[clampi(_pending_quality_preset, 0, QUALITY_PRESET_LABELS.size() - 1)],
+		quality_dirty
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.RENDER_SCALE,
+		RENDER_SCALE_LABELS[clampi(_pending_render_scale_index, 0, RENDER_SCALE_LABELS.size() - 1)],
+		_pending_render_scale_index != SettingsManager.render_scale_index
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.SHADOWS,
+		SHADOWS_LABELS[clampi(_pending_shadows_quality, 0, SHADOWS_LABELS.size() - 1)],
+		_pending_shadows_quality != SettingsManager.shadows_quality
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.GI_SDFGI,
+		ON_OFF_LABELS[1 if _pending_gi_sdfgi_enabled else 0],
+		_pending_gi_sdfgi_enabled != SettingsManager.gi_sdfgi_enabled
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.REFLECTIONS,
+		REFLECTIONS_LABELS[clampi(_pending_reflections_quality, 0, REFLECTIONS_LABELS.size() - 1)],
+		_pending_reflections_quality != SettingsManager.reflections_quality
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.GLOW,
+		GLOW_LABELS[clampi(_pending_glow_quality, 0, GLOW_LABELS.size() - 1)],
+		_pending_glow_quality != SettingsManager.glow_quality
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.ANTI_ALIASING,
+		AA_LABELS[clampi(_pending_aa_mode, 0, AA_LABELS.size() - 1)],
+		_pending_aa_mode != SettingsManager.aa_mode
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.SKYBOX,
+		LOW_MED_HIGH_LABELS[clampi(_pending_sky_quality, 0, LOW_MED_HIGH_LABELS.size() - 1)],
+		_pending_sky_quality != SettingsManager.sky_quality
+	)
+	_set_graphics_label_state(
+		GraphicsSetting.PARTICLES,
+		LOW_MED_HIGH_LABELS[clampi(_pending_particles_quality, 0, LOW_MED_HIGH_LABELS.size() - 1)],
+		_pending_particles_quality != SettingsManager.particles_quality
+	)
+
+	var has_pending: bool = _has_pending_graphics_changes()
+	if is_instance_valid(_graphics_status_label):
+		if has_pending:
+			_graphics_status_label.text = "Pending display/graphics changes — click APPLY * to confirm"
+			_graphics_status_label.add_theme_color_override("font_color", COLOR_PENDING_VALUE)
+		else:
+			_graphics_status_label.text = "Switch tabs with mouse, arrows, or LB / RB on controller"
+			_graphics_status_label.add_theme_color_override("font_color", Color(0.56, 0.72, 0.84))
+
+	if is_instance_valid(_btn_apply_graphics):
+		_btn_apply_graphics.visible = (_current_tab == SettingsTab.GRAPHICS) or has_pending
+		_btn_apply_graphics.text = "APPLY *" if has_pending else "APPLY"
+		_btn_apply_graphics.modulate = (
+			Color(1.0, 0.92, 0.75, 1.0)
+			if has_pending
+			else Color(0.82, 0.92, 0.96, 0.85)
+		)
+
+	if is_instance_valid(_graphics_counter_toggle):
+		_graphics_counter_toggle.set_pressed_no_signal(SettingsManager.show_fps_counter)
+		_graphics_counter_toggle.text = "ON" if SettingsManager.show_fps_counter else "OFF"
+
+
+func _build_keybind_controls() -> void:
+	_tab_keybinds.add_child(_make_section_heading("KEYBINDS & CONTROLLER MAPPING"))
 
 	var columns: HBoxContainer = HBoxContainer.new()
 	var action_heading: Label = Label.new()
 	action_heading.text = "ACTION"
-	action_heading.custom_minimum_size.x = 190.0
+	action_heading.custom_minimum_size.x = 200.0
+	action_heading.add_theme_color_override("font_color", Color(0.62, 0.82, 0.94))
 	columns.add_child(action_heading)
+
 	var keyboard_heading: Label = Label.new()
 	keyboard_heading.text = "KEYBOARD / MOUSE"
 	keyboard_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	keyboard_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	keyboard_heading.add_theme_color_override("font_color", Color(0.62, 0.82, 0.94))
 	columns.add_child(keyboard_heading)
+
 	var controller_heading: Label = Label.new()
 	controller_heading.text = "CONTROLLER"
 	controller_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	controller_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	controller_heading.add_theme_color_override("font_color", Color(0.62, 0.82, 0.94))
 	columns.add_child(controller_heading)
-	settings_content.add_child(columns)
+	_tab_keybinds.add_child(columns)
 
 	for action_name: String in SettingsManager.get_rebindable_actions():
 		var row: HBoxContainer = HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		var action_label: Label = Label.new()
 		action_label.text = SettingsManager.get_action_display_name(action_name)
-		action_label.custom_minimum_size.x = 190.0
+		action_label.custom_minimum_size.x = 200.0
 		row.add_child(action_label)
 
 		var keyboard_button: Button = Button.new()
@@ -206,12 +794,13 @@ func _build_keybind_controls() -> void:
 		)
 		row.add_child(controller_button)
 		_register_binding_button(controller_button, action_name, true)
-		settings_content.add_child(row)
+		_tab_keybinds.add_child(row)
+
 	var reset_controls_button: Button = Button.new()
-	reset_controls_button.text = "Reset Controls to Defaults"
-	reset_controls_button.custom_minimum_size = Vector2(220.0, 38.0)
+	reset_controls_button.text = "Reset Keybinds to Defaults"
+	reset_controls_button.custom_minimum_size = Vector2(240.0, 38.0)
 	reset_controls_button.pressed.connect(_on_reset_controls_pressed)
-	settings_content.add_child(reset_controls_button)
+	_tab_keybinds.add_child(reset_controls_button)
 	_update_binding_buttons()
 
 
@@ -265,13 +854,29 @@ func _is_escape_pressed(key_event: InputEventKey) -> bool:
 	)
 
 
+func _is_control_in_active_tab(control: Control) -> bool:
+	var current: Node = control
+	while current != null and current != self:
+		if current is Control and not (current as Control).visible:
+			return false
+		current = current.get_parent()
+	return true
+
+
 func _configure_menu_focus() -> void:
 	var focusable_controls: Array[Control] = []
 	for node: Node in find_children("*", "Control", true, false):
 		if node == sld_mouse_sens:
 			continue
-		if node is Button or node is CheckBox or node is HSlider:
-			focusable_controls.append(node as Control)
+		if not (node is Button or node is CheckBox or node is CheckButton or node is HSlider):
+			continue
+		var ctrl: Control = node as Control
+		if not _is_control_in_active_tab(ctrl):
+			continue
+		focusable_controls.append(ctrl)
+
+	if focusable_controls.is_empty():
+		return
 
 	var focus_style: StyleBoxFlat = StyleBoxFlat.new()
 	focus_style.bg_color = Color(0.08, 0.25, 0.34, 0.8)
@@ -312,6 +917,8 @@ func _get_vertical_focus_neighbor(
 
 func _set_horizontal_focus_neighbors(control_index: int, controls: Array[Control]) -> void:
 	var current: Control = controls[control_index]
+	current.focus_neighbor_left = NodePath("")
+	current.focus_neighbor_right = NodePath("")
 	var current_parent: Node = current.get_parent()
 	if not (current_parent is HBoxContainer):
 		return
@@ -398,10 +1005,15 @@ func _update_ui_from_settings() -> void:
 	sld_shake_scale.set_value_no_signal(SettingsManager.camera_shake_scale)
 	lbl_shake_scale.text = "%.1fx" % SettingsManager.camera_shake_scale
 	_update_binding_buttons()
+	_update_graphics_controls_ui()
+	_configure_menu_focus()
 
 
 func _on_reset_pressed() -> void:
 	SettingsManager.reset_to_defaults()
+	_sync_pending_graphics_from_active()
+	_update_graphics_controls_ui()
+	_configure_menu_focus()
 
 
 func _on_reset_controls_pressed() -> void:

@@ -1,100 +1,147 @@
 shader_type sky;
 
-uniform vec3 bg_color : source_color = vec3(0.003, 0.005, 0.012);
-uniform vec3 deep_void_color : source_color = vec3(0.001, 0.002, 0.005);
-uniform vec3 nebula_color_1 : source_color = vec3(0.16, 0.05, 0.32); // deep violet
-uniform vec3 nebula_color_2 : source_color = vec3(0.02, 0.16, 0.28); // cyan / teal
-uniform vec3 nebula_color_3 : source_color = vec3(0.25, 0.08, 0.12); // cosmic magenta / amber
-uniform float nebula_intensity : hint_range(0.0, 3.0) = 1.25;
+uniform int sky_quality : hint_range(0, 2) = 1;
+uniform float star_threshold : hint_range(0.95, 0.9995) = 0.993;
+uniform float star_frequency : hint_range(0.2, 3.0) = 0.90;
+uniform float star_brightness : hint_range(0.2, 5.0) = 1.45;
+uniform float nebula_intensity : hint_range(0.0, 2.5) = 0.58;
+uniform float nebula_contrast : hint_range(0.5, 3.0) = 1.70;
+uniform vec3 void_color : source_color = vec3(0.002, 0.003, 0.008);
+uniform vec3 nebula_primary_color : source_color = vec3(0.022, 0.072, 0.138);
+uniform vec3 nebula_secondary_color : source_color = vec3(0.095, 0.028, 0.075);
+uniform vec3 nebula_accent_color : source_color = vec3(0.070, 0.105, 0.150);
 
-uniform float star_threshold : hint_range(0.9, 1.0) = 0.995;
-uniform float star_frequency : hint_range(0.1, 2.0) = 0.8;
-uniform float star_brightness : hint_range(0.0, 10.0) = 1.2;
-
-float hash(vec3 p) {
-	p = fract(p * vec3(443.897, 441.423, 437.195));
+float hash31(vec3 p) {
+	p = fract(p * vec3(443.8975, 397.2973, 491.1871));
 	p += dot(p, p.yzx + 19.19);
 	return fract((p.x + p.y) * p.z);
 }
 
-float noise(vec3 p) {
-	vec3 i = floor(p);
-	vec3 f = fract(p);
-	vec3 u = f * f * (3.0 - 2.0 * f);
-
-	float n000 = hash(i + vec3(0.0, 0.0, 0.0));
-	float n100 = hash(i + vec3(1.0, 0.0, 0.0));
-	float n010 = hash(i + vec3(0.0, 1.0, 0.0));
-	float n110 = hash(i + vec3(1.0, 1.0, 0.0));
-	float n001 = hash(i + vec3(0.0, 0.0, 1.0));
-	float n101 = hash(i + vec3(1.0, 0.0, 1.0));
-	float n011 = hash(i + vec3(0.0, 1.0, 1.0));
-	float n111 = hash(i + vec3(1.0, 1.0, 1.0));
-
-	return mix(
-		mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
-		mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
-		u.z
-	);
+vec3 hash33(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.xxy + p.yxx) * p.zyx);
 }
 
-float fbm(vec3 p) {
-	float val = 0.0;
+float value_noise(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+
+	float n000 = hash31(i);
+	float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+	float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+	float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+	float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+	float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+	float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+	float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+
+	vec4 nx0 = mix(vec4(n000, n010, n001, n011), vec4(n100, n110, n101, n111), f.x);
+	vec2 nxy = mix(nx0.xz, nx0.yw, f.y);
+	return mix(nxy.x, nxy.y, f.z);
+}
+
+float fbm2(vec3 p) {
+	float total = value_noise(p) * 0.5;
+	p = p * 2.07 + vec3(13.7, -7.3, 5.1);
+	total += value_noise(p) * 0.25;
+	return total * 1.3333;
+}
+
+float fbm3(vec3 p) {
+	float total = 0.0;
 	float amp = 0.5;
-	for (int i = 0; i < 4; i++) {
-		val += amp * noise(p);
-		p = p * 2.08 + vec3(17.3, 31.7, 53.1);
+	for (int i = 0; i < 3; i++) {
+		total += value_noise(p) * amp;
+		p = p * 2.07 + vec3(13.7, -7.3, 5.1);
 		amp *= 0.5;
 	}
-	return val;
+	return total;
+}
+
+float star_layer(vec3 dir, float scale, float threshold_val) {
+	vec3 p = dir * scale;
+	vec3 cell = floor(p);
+	vec3 rnd = hash33(cell);
+	if (rnd.x < threshold_val) {
+		return 0.0;
+	}
+	vec3 local = fract(p) - 0.5;
+	vec3 star_offset = (rnd - 0.5) * 0.55;
+	float dist = length(local - star_offset);
+	float core = smoothstep(0.21, 0.0, dist);
+	float intensity_norm = clamp((rnd.x - threshold_val) / max(1.0 - threshold_val, 0.0001), 0.0, 1.0);
+	return (core * core) * (0.45 + 1.55 * intensity_norm);
 }
 
 void sky() {
-	vec3 dir = normalize(EYEDIR);
+	if (AT_CUBEMAP_PASS) {
+		COLOR = void_color + nebula_primary_color * 0.04;
+	} else {
+		vec3 dir = normalize(EYEDIR);
+		vec3 sky_col = void_color;
+		float freq = max(star_frequency, 0.1);
+		float band = 1.0 - abs(dot(dir, normalize(vec3(0.35, 0.82, -0.25))));
 
-	// 1. Deep cosmic gradient based on elevation and subtle noise
-	float elevation = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-	vec3 cosmic_base = mix(deep_void_color, bg_color, elevation);
+		if (sky_quality <= 0) {
+			float band_glow = smoothstep(0.18, 0.96, band);
+			sky_col += (nebula_primary_color * 0.22 + nebula_secondary_color * 0.12) * (band_glow * band_glow) * nebula_intensity;
 
-	// 2. Layered subtle nebulae
-	float n_cloud1 = fbm(dir * 2.2);
-	float n_cloud2 = fbm(dir * 3.4 + vec3(42.1, 15.3, 88.7));
-	float n_cloud3 = fbm(dir * 5.1 + vec3(-21.8, 64.2, -19.5));
+			float s_hero = star_layer(dir, 145.0 * freq, clamp(star_threshold + 0.0025, 0.96, 0.9994));
+			float s_mid = star_layer(dir, 300.0 * freq, clamp(star_threshold - 0.001, 0.95, 0.999));
+			vec3 hero_tint = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.88, 0.72), hash31(floor(dir * 145.0 * freq)));
+			vec3 star_col = hero_tint * s_hero * 2.1 + vec3(0.84, 0.92, 1.0) * s_mid * 1.25;
+			COLOR = sky_col + star_col * star_brightness;
+		} else if (sky_quality == 1) {
+			float band_mask = smoothstep(0.24, 0.90, band);
+			float region_noise = fbm2(dir * 1.45);
+			float region_mask = smoothstep(0.42, 0.74, region_noise * (0.64 + 0.52 * band_mask));
 
-	// Threshold clouds for organic cosmic filaments and dust lanes
-	float neb1 = smoothstep(0.48, 0.82, n_cloud1);
-	float neb2 = smoothstep(0.52, 0.86, n_cloud2) * (0.4 + 0.6 * neb1);
-	float neb3 = smoothstep(0.55, 0.88, n_cloud3) * neb1;
+			if (region_mask > 0.008) {
+				float cloud_base = fbm2(dir * 2.15 + vec3(2.4, -1.7, 3.1));
+				float cloud_detail = fbm2(dir * 4.6 + vec3(4.2, -2.8, 8.1));
+				float primary_mask = pow(clamp(cloud_base * 1.28 - 0.28, 0.0, 1.0), nebula_contrast) * region_mask;
+				float secondary_mask = pow(clamp(cloud_detail * 1.25 - 0.30, 0.0, 1.0), nebula_contrast) * region_mask;
+				sky_col += (nebula_primary_color * primary_mask * 0.82 + nebula_secondary_color * secondary_mask * 0.72) * nebula_intensity;
+			}
 
-	vec3 nebula_rgb = vec3(0.0);
-	nebula_rgb += nebula_color_1 * neb1 * 1.2;
-	nebula_rgb += nebula_color_2 * neb2 * 1.5;
-	nebula_rgb += nebula_color_3 * neb3 * 1.8;
-	nebula_rgb *= nebula_intensity;
+			float s_hero = star_layer(dir, 145.0 * freq, clamp(star_threshold + 0.0025, 0.96, 0.9994));
+			float s_mid = star_layer(dir, 300.0 * freq, star_threshold);
+			float s_fine = star_layer(dir, 580.0 * freq, clamp(star_threshold - 0.0035, 0.95, 0.999)) * (0.38 + 0.62 * region_mask);
+			vec3 hero_tint = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.88, 0.72), hash31(floor(dir * 145.0 * freq)));
+			vec3 star_col = hero_tint * s_hero * 2.1 + vec3(0.86, 0.93, 1.0) * s_mid * 1.2 + vec3(0.68, 0.82, 0.98) * s_fine * 0.55;
+			COLOR = sky_col + star_col * star_brightness;
+		} else {
+			float band_mask = smoothstep(0.24, 0.90, band);
+			float region_noise = fbm3(dir * 1.45);
+			float region_mask = smoothstep(0.40, 0.72, region_noise * (0.64 + 0.52 * band_mask));
 
-	// 3. Multi-scale stars (Sparse and clean for high contrast)
-	float freq_mult = star_frequency;
-	
-	// Fine pinprick stars (Heavily reduced to minimize visual clutter)
-	float n_star_fine = noise(dir * (200.0 * freq_mult));
-	float star_fine = pow(smoothstep(star_threshold, star_threshold + 0.003, n_star_fine), 6.0) * 0.35;
-	vec3 star_fine_color = mix(vec3(0.85, 0.95, 1.0), vec3(1.0, 0.92, 0.8), hash(floor(dir * (200.0 * freq_mult))));
+			if (region_mask > 0.004) {
+				float warp = fbm3(dir * 2.5 + vec3(5.2, -3.1, 1.7)) - 0.44;
+				vec3 warped_dir = dir * 2.15 + vec3(warp * 0.65, warp * 0.52, -warp * 0.58);
+				float cloud_base = fbm3(warped_dir);
+				float cloud_detail = fbm3(warped_dir * 2.35 + vec3(4.2, -2.8, 8.1));
+				float dust_rift = smoothstep(0.40, 0.70, cloud_detail);
 
-	// Medium stars (moderate count, varied brightness and color)
-	float n_star_med = noise(dir * (90.0 * freq_mult) + vec3(13.4, 71.9, 39.2));
-	float star_med = pow(smoothstep(star_threshold - 0.004, star_threshold + 0.001, n_star_med), 8.0) * 2.5;
-	float star_med_tint = hash(floor(dir * (90.0 * freq_mult) + vec3(13.4, 71.9, 39.2)));
-	vec3 star_med_color = mix(vec3(0.65, 0.85, 1.0), vec3(1.0, 0.82, 0.55), star_med_tint);
+				float primary_mask = pow(clamp(cloud_base * 1.32 - 0.30, 0.0, 1.0), nebula_contrast) * region_mask;
+				float secondary_mask = pow(clamp(cloud_detail * 1.30 - 0.32, 0.0, 1.0), nebula_contrast * 1.08) * region_mask;
+				float filament_mask = pow(clamp(1.0 - abs(cloud_detail * 1.85 - 0.82), 0.0, 1.0), 3.2) * primary_mask;
 
-	// Prominent bright stars with soft glowing halo to catch ACES bloom
-	float n_star_bright = noise(dir * (35.0 * freq_mult) + vec3(-58.1, 24.3, 102.7));
-	float star_bright_core = pow(smoothstep(star_threshold - 0.008, star_threshold, n_star_bright), 12.0) * 7.0;
-	float star_bright_halo = pow(smoothstep(star_threshold - 0.015, star_threshold, n_star_bright), 5.0) * 1.0;
-	vec3 star_bright_color = mix(vec3(0.8, 0.92, 1.0), vec3(1.0, 0.88, 0.7), hash(floor(dir * (35.0 * freq_mult))));
-	vec3 star_bright_rgb = star_bright_color * (star_bright_core + star_bright_halo);
+				vec3 neb = nebula_primary_color * primary_mask * 0.85;
+				neb += nebula_secondary_color * secondary_mask * 0.75;
+				neb += nebula_accent_color * filament_mask * 0.65;
+				neb *= mix(1.0, 0.32, dust_rift * 0.75) * nebula_intensity;
+				sky_col += neb;
+			}
 
-	vec3 stars_rgb = (star_fine * star_fine_color + star_med * star_med_color + star_bright_rgb) * star_brightness;
+			float s_hero = star_layer(dir, 145.0 * freq, clamp(star_threshold + 0.0025, 0.96, 0.9994));
+			float s_mid = star_layer(dir, 300.0 * freq, star_threshold);
+			float s_fine = star_layer(dir, 580.0 * freq, clamp(star_threshold - 0.0035, 0.95, 0.999)) * (0.38 + 0.62 * region_mask);
 
-	// Combine deep cosmic void, layered nebulae, and stars
-	COLOR = cosmic_base + nebula_rgb + stars_rgb;
+			vec3 hero_tint = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.88, 0.72), hash31(floor(dir * 145.0 * freq)));
+			vec3 star_col = hero_tint * s_hero * 2.1 + vec3(0.86, 0.93, 1.0) * s_mid * 1.2 + vec3(0.68, 0.82, 0.98) * s_fine * 0.55;
+			COLOR = sky_col + star_col * star_brightness;
+		}
+	}
 }

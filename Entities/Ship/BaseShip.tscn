@@ -62,30 +62,80 @@ height = 0.5
 radial_segments = 64
 rings = 24
 
+[sub_resource type="Gradient" id="Gradient_engine_trail"]
+offsets = PackedFloat32Array(0, 0.07, 0.3, 0.62, 0.86, 1)
+colors = PackedColorArray(0.75, 0.94, 1, 0.38, 0.8, 0.86, 0.94, 0.28, 0.66, 0.73, 0.82, 0.18, 0.5, 0.56, 0.66, 0.1, 0.38, 0.44, 0.53, 0.04, 0.3, 0.35, 0.44, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_engine_trail"]
+gradient = SubResource("Gradient_engine_trail")
+
+[sub_resource type="Gradient" id="Gradient_boost_engine_trail"]
+offsets = PackedFloat32Array(0, 0.05, 0.28, 0.62, 0.86, 1)
+colors = PackedColorArray(0.82, 0.97, 1, 0.92, 0.86, 0.9, 0.95, 0.8, 0.7, 0.76, 0.84, 0.6, 0.52, 0.58, 0.68, 0.36, 0.38, 0.44, 0.53, 0.15, 0.3, 0.35, 0.44, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_boost_engine_trail"]
+gradient = SubResource("Gradient_boost_engine_trail")
+
+[sub_resource type="Curve" id="Curve_engine_trail_scale"]
+_data = [Vector2(0, 0.15), 0.0, 0.9, 0, 0, Vector2(0.16, 0.48), 0.85, 0.85, 0, 0, Vector2(0.55, 0.8), 0.65, 0.65, 0, 0, Vector2(1, 1), 0.45, 0.0, 0, 0]
+point_count = 4
+
+[sub_resource type="CurveTexture" id="CurveTexture_engine_trail_scale"]
+curve = SubResource("Curve_engine_trail_scale")
+
 [sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_engine_trail"]
+angle_min = -180.0
+angle_max = 180.0
 direction = Vector3(0, 0, 1)
-spread = 6.0
-initial_velocity_min = 14.0
-initial_velocity_max = 28.0
+spread = 6.5
+initial_velocity_min = 4.5
+initial_velocity_max = 10.5
+angular_velocity_min = -16.0
+angular_velocity_max = 16.0
 gravity = Vector3(0, 0, 0)
-scale_min = 0.25
-scale_max = 0.55
-color = Color(0.25, 0.88, 1, 0.85)
+damping_min = 4.5
+damping_max = 7.5
+scale_min = 0.7
+scale_max = 1.3
+scale_curve = SubResource("CurveTexture_engine_trail_scale")
+color_ramp = SubResource("GradientTexture1D_engine_trail")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_boost_engine_trail"]
+angle_min = -180.0
+angle_max = 180.0
+direction = Vector3(0, 0, 1)
+spread = 8.5
+initial_velocity_min = 10.0
+initial_velocity_max = 21.0
+angular_velocity_min = -22.0
+angular_velocity_max = 22.0
+gravity = Vector3(0, 0, 0)
+damping_min = 4.5
+damping_max = 7.5
+scale_min = 1.45
+scale_max = 2.75
+scale_curve = SubResource("CurveTexture_engine_trail_scale")
+color_ramp = SubResource("GradientTexture1D_boost_engine_trail")
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_trail_particle"]
 shading_mode = 0
 transparency = 1
-albedo_color = Color(0.25, 0.85, 1, 0.8)
-emission_enabled = true
-emission = Color(0.2, 0.8, 1, 1)
-emission_energy_multiplier = 4.0
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_color = Color(1.08, 1.1, 1.15, 1)
+billboard_mode = 3
+billboard_keep_scale = true
+particles_anim_h_frames = 1
+particles_anim_v_frames = 1
+particles_anim_loop = false
 
-[sub_resource type="SphereMesh" id="SphereMesh_trail_particle"]
+[sub_resource type="QuadMesh" id="QuadMesh_normal_trail_particle"]
 material = SubResource("StandardMaterial3D_trail_particle")
-radius = 0.22
-height = 0.44
-radial_segments = 6
-rings = 3
+size = Vector2(1.6, 1.6)
+
+[sub_resource type="QuadMesh" id="QuadMesh_boost_trail_particle"]
+material = SubResource("StandardMaterial3D_trail_particle")
+size = Vector2(2.2, 2.2)
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_shield_bubble"]
 shader = ExtResource("2_shield_shader")
@@ -269,17 +319,28 @@ visible = false
 mesh = SubResource("CylinderMesh_thruster")
 
 [node name="EngineLight" type="OmniLight3D" parent="VisualModel"]
-light_color = Color(0.25, 0.85, 1, 1)
-light_energy = 2.0
-omni_range = 9.0
-omni_attenuation = 1.6
+light_color = Color(0.22, 0.84, 1, 1)
+light_energy = 0.18
+shadow_enabled = false
+omni_range = 6.0
+omni_attenuation = 1.45
 
 [node name="EngineTrail" type="GPUParticles3D" parent="VisualModel"]
-amount = 140
-lifetime = 0.5
+amount = 620
+lifetime = 7.5
+visibility_aabb = AABB(-1400, -1400, -1400, 2800, 2800, 2800)
 local_coords = false
 process_material = SubResource("ParticleProcessMaterial_engine_trail")
-draw_pass_1 = SubResource("SphereMesh_trail_particle")
+draw_pass_1 = SubResource("QuadMesh_normal_trail_particle")
+
+[node name="BoostEngineTrail" type="GPUParticles3D" parent="VisualModel"]
+emitting = false
+amount = 1100
+lifetime = 10.5
+visibility_aabb = AABB(-1400, -1400, -1400, 2800, 2800, 2800)
+local_coords = false
+process_material = SubResource("ParticleProcessMaterial_boost_engine_trail")
+draw_pass_1 = SubResource("QuadMesh_boost_trail_particle")
 
 [node name="Camera3D" type="Camera3D" parent="."]
 current = false

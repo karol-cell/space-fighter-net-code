@@ -18,36 +18,44 @@ rings = 64
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_space_sky"]
 shader = ExtResource("4_space_sky_shader")
-shader_parameter/star_threshold = 0.994
-shader_parameter/star_frequency = 0.8
-shader_parameter/star_brightness = 1.2
+shader_parameter/sky_quality = 1
+shader_parameter/star_threshold = 0.993
+shader_parameter/star_frequency = 0.9
+shader_parameter/star_brightness = 1.45
+shader_parameter/nebula_intensity = 0.58
+shader_parameter/nebula_contrast = 1.7
 
 [sub_resource type="Sky" id="Sky_space"]
+radiance_size = 2
 sky_material = SubResource("ShaderMaterial_space_sky")
 
 [sub_resource type="Environment" id="Environment_space"]
 background_mode = 2
 sky = SubResource("Sky_space")
 ambient_light_source = 2
-ambient_light_color = Color(0.28, 0.34, 0.5, 1)
-ambient_light_energy = 0.35
-reflected_light_source = 2
+ambient_light_color = Color(0.2, 0.28, 0.46, 1)
+ambient_light_energy = 0.28
+reflected_light_source = 0
 tonemap_mode = 3
 glow_enabled = true
 glow_levels/1 = 1.0
 glow_levels/2 = 1.0
 glow_levels/3 = 1.0
-glow_levels/4 = 0.5
-glow_levels/5 = 0.5
-glow_intensity = 0.6
-glow_strength = 1.0
-glow_bloom = 0.15
+glow_levels/4 = 0.65
+glow_levels/5 = 0.55
+glow_intensity = 0.52
+glow_strength = 0.95
+glow_bloom = 0.08
 glow_blend_mode = 1
 glow_hdr_threshold = 1.0
 glow_hdr_scale = 1.5
 glow_hdr_luminance_cap = 12.0
 sdfgi_enabled = false
+sdfgi_use_occlusion = true
+sdfgi_bounce_feedback = 0.65
+sdfgi_cascades = 6
 ssr_enabled = false
+ssr_max_steps = 24
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rock_dark"]
 albedo_color = Color(0.32, 0.34, 0.38, 1)
@@ -94,18 +102,15 @@ environment = SubResource("Environment_space")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 position = Vector3(3800, 1500, -1400)
-light_color = Color(1, 0.96, 0.9, 1)
-light_energy = 3.0
+light_color = Color(1, 0.95, 0.88, 1)
+light_energy = 3.65
 shadow_enabled = true
-directional_shadow_mode = 1
-directional_shadow_fade_start = 0.8
-directional_shadow_max_distance = 550.0
 
 [node name="ReflectionProbe" type="ReflectionProbe" parent="."]
 position = Vector3(0, 0, -300)
 visible = false
 update_mode = 0
-size = Vector3(1800, 1800, 1800)
+box_extents = Vector3(600, 400, 800)
 
 [node name="Ships" type="Node3D" parent="."]
 
@@ -301,6 +306,7 @@ collision_layer = 1
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ReferenceObjects/RefBlock18/StaticBody3D"]
 shape = SubResource("BoxShape3D_block_md")
 
+
 [node name="Landmarks" type="Node3D" parent="."]
 
 [node name="CelestialBodies" type="Node3D" parent="Landmarks"]
@@ -309,8 +315,8 @@ shape = SubResource("BoxShape3D_block_md")
 position = Vector3(3800, 1500, -1400)
 
 [node name="SunMesh" type="MeshInstance3D" parent="Landmarks/CelestialBodies/Sun"]
-cast_shadow = 0
 mesh = SubResource("SphereMesh_sun")
+cast_shadow = 0
 
 [node name="Moon01" type="StaticBody3D" parent="Landmarks/CelestialBodies"]
 position = Vector3(-190, 25, -300)
@@ -391,13 +397,3 @@ gate_type = 2
 
 [node name="PauseOverlay" parent="." instance=ExtResource("6_pause_overlay")]
 
-[node name="TargetDummies" type="Node3D" parent="."]
-
-[node name="TargetDummy01" parent="TargetDummies" instance=ExtResource("1_baseship_scene")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -60)
-
-[node name="TargetDummy02" parent="TargetDummies" instance=ExtResource("1_baseship_scene")]
-transform = Transform3D(0.866025, 0, -0.5, 0, 1, 0, 0.5, 0, 0.866025, -35, 12, -80)
-
-[node name="TargetDummy03" parent="TargetDummies" instance=ExtResource("1_baseship_scene")]
-transform = Transform3D(0.707107, 0, 0.707107, 0, 1, 0, -0.707107, 0, 0.707107, 45, -10, -100)

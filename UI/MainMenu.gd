@@ -5,18 +5,6 @@ extends Control
 
 enum MenuState { HOME, PLAY, SHIP_SELECT, SETTINGS }
 enum PendingLaunchAction { NONE, SOLO, HOST_STEAM, JOIN_LOBBY }
-enum GraphicsSetting { WINDOW_MODE, RESOLUTION, FPS_LIMIT }
-
-const GRAPHICS_WINDOW_MODE_LABELS: Array[String] = ["WINDOWED", "FULLSCREEN", "BORDERLESS"]
-const GRAPHICS_RESOLUTION_PRESETS: Array[Vector2i] = [
-	Vector2i(1280, 720),
-	Vector2i(1600, 900),
-	Vector2i(1920, 1080),
-	Vector2i(2560, 1440),
-	Vector2i(3840, 2160)
-]
-const GRAPHICS_FPS_LIMITS: Array[int] = [30, 60, 120, 144, 240, 0]
-
 var _connected_joypads: Array[int] = []
 var _menu_state: MenuState = MenuState.HOME
 var _pending_launch_action: PendingLaunchAction = PendingLaunchAction.NONE
@@ -40,8 +28,6 @@ var _ship_next_button: Button
 var _mode_race_button: Button
 var _mode_test_button: Button
 var _mode_deathmatch_button: Button
-var _graphics_value_labels: Array[Label] = []
-var _graphics_counter_toggle: CheckButton
 var _fps_counter_label: Label
 var _fps_counter_refresh_remaining: float = 0.0
 
@@ -51,9 +37,13 @@ var _fps_counter_refresh_remaining: float = 0.0
 @onready var join_local_button: Button = %JoinLocalButton
 @onready var ship_selector: OptionButton = %ShipSelector
 @onready var ship_preview_pivot: Node3D = %ShipPreviewPivot
+@onready var backdrop_subviewport: SubViewport = $BackdropViewport/SubViewport
 @onready var preview_gate: FPVGate = $BackdropViewport/SubViewport/PreviewGate
 @onready var ship_preview_viewport: SubViewportContainer = (
 	$ShipPreviewPanel/Margin/VBox/ShipPreviewViewportContainer
+)
+@onready var ship_preview_subviewport: SubViewport = (
+	$ShipPreviewPanel/Margin/VBox/ShipPreviewViewportContainer/SubViewport
 )
 @onready var ship_preview_name: Label = %ShipPreviewName
 @onready var ship_preview_description: Label = %ShipPreviewDescription
@@ -89,7 +79,6 @@ var _fps_counter_refresh_remaining: float = 0.0
 func _ready() -> void:
 	_hide_legacy_layout()
 	_build_menu_screens()
-	_build_graphics_settings_ui()
 	_create_fps_counter()
 	_refresh_connected_joypads()
 
@@ -99,81 +88,26 @@ func _ready() -> void:
 		SettingsManager.settings_changed.connect(_on_settings_manager_changed)
 
 	_set_button_focus_modes(_screen_root)
-	settings_menu._configure_menu_focus()
 	_connect_menu_actions()
 	_connect_network_signals()
 	_setup_ship_catalog()
+	_apply_menu_viewport_quality()
 	_update_steam_ui()
 	_show_state(MenuState.HOME)
 
 
 func _process(delta: float) -> void:
 	_refresh_connected_joypads()
-	ship_preview_pivot.rotate_y(0.45 * delta)
-	preview_gate.rotate_y(0.12 * delta)
+	if _menu_state == MenuState.SHIP_SELECT:
+		ship_preview_pivot.rotate_y(0.45 * delta)
+	if _menu_state != MenuState.SETTINGS:
+		preview_gate.rotate_y(0.12 * delta)
 	_fps_counter_refresh_remaining -= delta
 	if _fps_counter_refresh_remaining <= 0.0:
 		_fps_counter_refresh_remaining = 0.25
 		_update_fps_counter()
 	if get_viewport().gui_get_focus_owner() == null and _has_active_joypad_input():
 		_focus_first_visible_button()
-
-
-func _build_graphics_settings_ui() -> void:
-	var settings_content: VBoxContainer = settings_menu.get_node_or_null(
-		"CenterContainer/PanelContainer/MarginContainer/VBoxContainer/ScrollContainer/SettingsContent"
-	) as VBoxContainer
-	if settings_content == null:
-		push_error("MainMenu could not find the SettingsContent container.")
-		return
-
-	settings_content.add_child(HSeparator.new())
-	var graphics_header: Label = _make_label("GRAPHICS", 18, Color(0.2, 0.85, 1.0))
-	settings_content.add_child(graphics_header)
-	_add_graphics_selector_row(settings_content, "Display Mode", GraphicsSetting.WINDOW_MODE)
-	_add_graphics_selector_row(settings_content, "Resolution", GraphicsSetting.RESOLUTION)
-	_add_graphics_selector_row(settings_content, "FPS Limit", GraphicsSetting.FPS_LIMIT)
-
-	var counter_row: HBoxContainer = HBoxContainer.new()
-	settings_content.add_child(counter_row)
-	var counter_title: Label = _make_label("Show FPS Counter", 14, Color(0.82, 0.89, 0.94))
-	counter_title.custom_minimum_size = Vector2(190.0, 0.0)
-	counter_row.add_child(counter_title)
-	_graphics_counter_toggle = CheckButton.new()
-	_graphics_counter_toggle.text = "OFF"
-	_graphics_counter_toggle.toggled.connect(_on_fps_counter_toggled)
-	counter_row.add_child(_graphics_counter_toggle)
-	_update_graphics_settings_ui()
-
-
-func _add_graphics_selector_row(
-	settings_content: VBoxContainer,
-	title_text: String,
-	setting_index: GraphicsSetting
-) -> void:
-	var row: HBoxContainer = HBoxContainer.new()
-	settings_content.add_child(row)
-	var title_label: Label = _make_label(title_text, 14, Color(0.82, 0.89, 0.94))
-	title_label.custom_minimum_size = Vector2(190.0, 0.0)
-	row.add_child(title_label)
-
-	var previous_button: Button = Button.new()
-	previous_button.text = "<"
-	previous_button.custom_minimum_size = Vector2(42.0, 36.0)
-	previous_button.pressed.connect(_cycle_graphics_setting.bind(setting_index, -1))
-	row.add_child(previous_button)
-
-	var value_label: Label = _make_label("", 14, Color(0.2, 0.9, 1.0))
-	value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	row.add_child(value_label)
-	_graphics_value_labels.append(value_label)
-
-	var next_button: Button = Button.new()
-	next_button.text = ">"
-	next_button.custom_minimum_size = Vector2(42.0, 36.0)
-	next_button.pressed.connect(_cycle_graphics_setting.bind(setting_index, 1))
-	row.add_child(next_button)
 
 
 func _create_fps_counter() -> void:
@@ -193,28 +127,21 @@ func _create_fps_counter() -> void:
 	_update_fps_counter()
 
 
-func _update_graphics_settings_ui() -> void:
-	if _graphics_value_labels.size() == 3:
-		_graphics_value_labels[0].text = GRAPHICS_WINDOW_MODE_LABELS[
-			clampi(SettingsManager.window_mode, 0, GRAPHICS_WINDOW_MODE_LABELS.size() - 1)
-		]
-		_graphics_value_labels[1].text = "%d x %d" % [
-			SettingsManager.resolution.x,
-			SettingsManager.resolution.y
-		]
-		_graphics_value_labels[2].text = (
-			"UNLIMITED"
-			if SettingsManager.fps_limit == 0
-			else "%d FPS" % SettingsManager.fps_limit
-		)
-	if is_instance_valid(_graphics_counter_toggle):
-		_graphics_counter_toggle.set_pressed_no_signal(SettingsManager.show_fps_counter)
-		_graphics_counter_toggle.text = "ON" if SettingsManager.show_fps_counter else "OFF"
-
-
 func _on_settings_manager_changed() -> void:
-	_update_graphics_settings_ui()
 	_update_fps_counter()
+	_apply_menu_viewport_quality()
+
+
+func _apply_menu_viewport_quality() -> void:
+	var low_perf: bool = SettingsManager.particles_quality == SettingsManager.PARTICLES_LOW
+	if is_instance_valid(backdrop_subviewport):
+		backdrop_subviewport.size = Vector2i(854, 480) if low_perf else Vector2i(1280, 720)
+	if is_instance_valid(ship_preview_subviewport):
+		ship_preview_subviewport.msaa_3d = (
+			Viewport.MSAA_DISABLED
+			if SettingsManager.aa_mode < SettingsManager.AA_MSAA_2X
+			else Viewport.MSAA_2X
+		)
 
 
 func _update_fps_counter() -> void:
@@ -223,34 +150,6 @@ func _update_fps_counter() -> void:
 	_fps_counter_label.visible = SettingsManager.show_fps_counter
 	if _fps_counter_label.visible:
 		_fps_counter_label.text = "FPS: %d" % Engine.get_frames_per_second()
-
-
-func _cycle_graphics_setting(setting_index: GraphicsSetting, direction: int) -> void:
-	match setting_index:
-		GraphicsSetting.WINDOW_MODE:
-			SettingsManager.set_window_mode(
-				posmod(
-					SettingsManager.window_mode + direction,
-					GRAPHICS_WINDOW_MODE_LABELS.size()
-				)
-			)
-		GraphicsSetting.RESOLUTION:
-			var resolution_index: int = GRAPHICS_RESOLUTION_PRESETS.find(
-				SettingsManager.resolution
-			)
-			resolution_index = posmod(
-				resolution_index + direction,
-				GRAPHICS_RESOLUTION_PRESETS.size()
-			)
-			SettingsManager.set_resolution(GRAPHICS_RESOLUTION_PRESETS[resolution_index])
-		GraphicsSetting.FPS_LIMIT:
-			var fps_limit_index: int = GRAPHICS_FPS_LIMITS.find(SettingsManager.fps_limit)
-			fps_limit_index = posmod(fps_limit_index + direction, GRAPHICS_FPS_LIMITS.size())
-			SettingsManager.set_fps_limit(GRAPHICS_FPS_LIMITS[fps_limit_index])
-
-
-func _on_fps_counter_toggled(enabled: bool) -> void:
-	SettingsManager.set_show_fps_counter(enabled)
 
 
 func _hide_legacy_layout() -> void:
@@ -312,7 +211,7 @@ func _build_home_screen() -> void:
 	)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(subtitle)
-	var build_badge: Label = _make_label("BUILD 1.4 // FORWARD+", 11, Color(1.0, 0.68, 0.28))
+	var build_badge: Label = _make_label("BUILD 2.6 // FORWARD+ D3D12", 11, Color(1.0, 0.68, 0.28))
 	build_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(build_badge)
 
@@ -593,21 +492,19 @@ func _connect_menu_actions() -> void:
 
 func _connect_network_signals() -> void:
 	ship_selector.clear()
-	for ship_index: int in range(SettingsManager.SHIP_ARCHETYPE_COUNT):
+	var count: int = SettingsManager.get_ship_archetype_count()
+	for ship_index: int in range(count):
 		var archetype: ShipArchetype = SettingsManager.get_ship_archetype(ship_index)
-		ship_selector.add_item("Ship %d - %s" % [ship_index + 1, archetype.display_name])
+		ship_selector.add_item(
+			"Ship %d [T%d] - %s" % [ship_index + 1, archetype.tier, archetype.display_name]
+		)
 
 
 func _setup_ship_catalog() -> void:
 	_missile_payload_label = _make_label("", 13, Color(1.0, 0.65, 0.22))
 	_missile_payload_label.name = "MissilePayloadLabel"
 	ship_stats_rows.add_child(_missile_payload_label)
-	_preview_ship_index = clampi(
-		SettingsManager.selected_ship_index,
-		0,
-		SettingsManager.SHIP_ARCHETYPE_COUNT - 1
-	)
-	# ship_selector.select(_preview_ship_index)
+	_preview_ship_index = SettingsManager.clamp_ship_index(SettingsManager.selected_ship_index)
 	_update_ship_preview(_preview_ship_index)
 
 
@@ -626,6 +523,18 @@ func _show_state(next_state: MenuState) -> void:
 	_play_screen.visible = next_state == MenuState.PLAY
 	_ship_select_screen.visible = next_state == MenuState.SHIP_SELECT
 	settings_menu.visible = next_state == MenuState.SETTINGS
+	if is_instance_valid(ship_preview_subviewport):
+		ship_preview_subviewport.render_target_update_mode = (
+			SubViewport.UPDATE_WHEN_VISIBLE
+			if next_state == MenuState.SHIP_SELECT
+			else SubViewport.UPDATE_DISABLED
+		)
+	if is_instance_valid(backdrop_subviewport):
+		backdrop_subviewport.render_target_update_mode = (
+			SubViewport.UPDATE_DISABLED
+			if next_state == MenuState.SETTINGS
+			else SubViewport.UPDATE_WHEN_VISIBLE
+		)
 
 	match next_state:
 		MenuState.HOME:
@@ -782,11 +691,7 @@ func _begin_ship_selection(
 		return
 	_pending_launch_action = action
 	_pending_lobby_id = lobby_id
-	_preview_ship_index = clampi(
-		SettingsManager.selected_ship_index,
-		0,
-		SettingsManager.SHIP_ARCHETYPE_COUNT - 1
-	)
+	_preview_ship_index = SettingsManager.clamp_ship_index(SettingsManager.selected_ship_index)
 	ship_selector.select(_preview_ship_index)
 	_update_ship_preview(_preview_ship_index)
 	_show_state(MenuState.SHIP_SELECT)
@@ -825,7 +730,7 @@ func _on_ship_confirm_pressed() -> void:
 
 
 func _cycle_ship_selection(direction: int) -> void:
-	var archetype_count: int = SettingsManager.SHIP_ARCHETYPE_COUNT
+	var archetype_count: int = SettingsManager.get_ship_archetype_count()
 	_preview_ship_index = posmod(_preview_ship_index + direction, archetype_count)
 	ship_selector.select(_preview_ship_index)
 	_update_ship_preview(_preview_ship_index)
@@ -890,17 +795,15 @@ func _on_steam_lobby_invite_accepted(lobby_id: int) -> void:
 
 
 func _update_ship_preview(index: int) -> void:
-	var selected_ship_index: int = clampi(
-		index,
-		0,
-		SettingsManager.SHIP_ARCHETYPE_COUNT - 1
-	)
+	var selected_ship_index: int = SettingsManager.clamp_ship_index(index)
 	var archetype: ShipArchetype = SettingsManager.get_ship_archetype(selected_ship_index)
+	var visual_variant: int = SettingsManager.get_ship_visual_variant_index(selected_ship_index)
 	for model_index: int in range(ship_preview_models.size()):
-		ship_preview_models[model_index].visible = model_index == selected_ship_index
-	ship_preview_name.text = "SHIP %d // %s" % [
+		ship_preview_models[model_index].visible = model_index == visual_variant
+	ship_preview_name.text = "TIER %d // SHIP %d — %s" % [
+		archetype.tier,
 		selected_ship_index + 1,
-		archetype.display_name
+		archetype.display_name.to_upper()
 	]
 	ship_preview_description.text = archetype.role_description
 	_missile_payload_label.text = "MISSILES: %d" % archetype.max_missiles

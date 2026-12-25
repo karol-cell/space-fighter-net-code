@@ -37,6 +37,10 @@ var _lock_target_distance_label: Label
 var _lock_target_state_label: Label
 var _missile_lock_warning: Label
 var _incoming_missile_warning: Label
+var _spawn_protection_warning: Label
+var _match_header_panel: PanelContainer
+var _match_timer_label: Label
+var _match_subinfo_label: Label
 var _respawn_countdown_label: Label
 var _respawn_countdown_remaining: float = 0.0
 var _race_countdown_label: Label
@@ -44,23 +48,6 @@ var _fps_counter_label: Label
 var _fps_counter_refresh_remaining: float = 0.0
 var _mouse_flight_enabled: bool = true
 var _boost_binding_hint: String = ""
-var _weapon_binding_hint: String = ""
-var _flare_binding_hint: String = ""
-
-var _last_displayed_speed: int = -1
-var _last_boost_state: int = -1
-var _last_missile_mode: int = -1
-var _last_missile_ammo: int = -1
-var _last_max_missiles: int = -1
-var _last_flare_ready: int = -1
-var _last_flare_tenths: int = -1
-var _last_slowdown_tenths: int = -1
-var _last_lock_visual_state: int = -1
-var _last_lock_percent: int = -1
-var _last_lock_target_distance: int = -1
-var _last_lock_target_percent: int = -1
-var _last_waypoint_distance: int = -1
-var _last_waypoint_progress: String = ""
 
 @onready var shield_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/ShieldBar
 @onready var hull_progress: TextureProgressBar = $MarginContainer/VBoxContainer/Bars/HullBar
@@ -82,6 +69,7 @@ func _ready() -> void:
 	_set_mouse_filter_recursive(self)
 	_create_waypoint_tracker()
 	_create_combat_hud()
+	_create_match_timer_header()
 	_create_fps_counter()
 	_set_focus_mode_recursive(self)
 	hitmarker.modulate.a = 0.0
@@ -163,7 +151,6 @@ func set_target_ship(ship: BaseShip) -> void:
 		)
 
 	target_ship = ship
-	_reset_hud_dirty_cache()
 	if target_ship:
 		if not target_ship.health_changed.is_connected(_on_health_changed):
 			target_ship.health_changed.connect(_on_health_changed)
@@ -189,23 +176,6 @@ func set_target_ship(ship: BaseShip) -> void:
 			target_ship.flares_ready,
 			target_ship.flare_cooldown_remaining
 		)
-
-
-func _reset_hud_dirty_cache() -> void:
-	_last_displayed_speed = -1
-	_last_boost_state = -1
-	_last_missile_mode = -1
-	_last_missile_ammo = -1
-	_last_max_missiles = -1
-	_last_flare_ready = -1
-	_last_flare_tenths = -1
-	_last_slowdown_tenths = -1
-	_last_lock_visual_state = -1
-	_last_lock_percent = -1
-	_last_lock_target_distance = -1
-	_last_lock_target_percent = -1
-	_last_waypoint_distance = -1
-	_last_waypoint_progress = ""
 
 
 func _on_damage_taken(is_shield_hit: bool, hull_hit: bool) -> void:
@@ -520,16 +490,74 @@ func _get_action_hint(action_name: String) -> String:
 func _on_settings_changed() -> void:
 	_update_fps_counter()
 	_update_hud_key_hints()
+	_on_scores_updated(NetworkManager.player_scores)
 
 
 func _update_hud_key_hints() -> void:
 	_boost_binding_hint = _get_action_hint("ship_boost")
-	_weapon_binding_hint = _get_action_hint("ship_toggle_weapon")
-	_flare_binding_hint = _get_action_hint("ship_deploy_flares")
-	_reset_hud_dirty_cache()
 	update_control_mode(_mouse_flight_enabled)
 	if is_instance_valid(target_ship):
 		_update_combat_hud()
+
+
+func _create_match_timer_header() -> void:
+	_match_header_panel = PanelContainer.new()
+	_match_header_panel.name = "MatchTimerHeader"
+	_match_header_panel.anchor_left = 0.5
+	_match_header_panel.anchor_right = 0.5
+	_match_header_panel.offset_left = -190.0
+	_match_header_panel.offset_right = 190.0
+	_match_header_panel.offset_top = 12.0
+	_match_header_panel.offset_bottom = 68.0
+	_match_header_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var header_style: StyleBoxFlat = StyleBoxFlat.new()
+	header_style.bg_color = Color(0.015, 0.042, 0.085, 0.80)
+	header_style.border_color = Color(0.18, 0.84, 1.0, 0.72)
+	header_style.set_border_width_all(1)
+	header_style.set_corner_radius_all(6)
+	header_style.content_margin_left = 14.0
+	header_style.content_margin_top = 6.0
+	header_style.content_margin_right = 14.0
+	header_style.content_margin_bottom = 6.0
+	_match_header_panel.add_theme_stylebox_override("panel", header_style)
+	_match_header_panel.visible = false
+	add_child(_match_header_panel)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 1)
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_match_header_panel.add_child(vbox)
+
+	_match_timer_label = Label.new()
+	_match_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_match_timer_label.add_theme_font_size_override("font_size", 18)
+	_match_timer_label.add_theme_color_override("font_color", Color(0.86, 0.96, 1.0))
+	_match_timer_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(_match_timer_label)
+
+	_match_subinfo_label = Label.new()
+	_match_subinfo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_match_subinfo_label.add_theme_font_size_override("font_size", 11)
+	_match_subinfo_label.add_theme_color_override("font_color", Color(0.56, 0.82, 0.96))
+	_match_subinfo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(_match_subinfo_label)
+
+
+func set_match_timer_display(
+	primary_text: String,
+	sub_text: String,
+	primary_color: Color = Color(0.86, 0.96, 1.0),
+	show_panel: bool = true
+) -> void:
+	if not is_instance_valid(_match_header_panel):
+		return
+	_match_header_panel.visible = show_panel and not primary_text.is_empty()
+	if not _match_header_panel.visible:
+		return
+	_match_timer_label.text = primary_text
+	_match_timer_label.add_theme_color_override("font_color", primary_color)
+	_match_subinfo_label.text = sub_text
+	_match_subinfo_label.visible = not sub_text.is_empty()
 
 
 func _create_fps_counter() -> void:
@@ -579,22 +607,30 @@ func _create_alert_label(
 func _on_flares_changed(flares_available: bool, cooldown_remaining: float) -> void:
 	if not is_instance_valid(_flare_status_label):
 		return
-	var ready_int: int = 1 if flares_available else 0
-	var tenths: int = maxi(0, roundi(cooldown_remaining * 10.0))
-	if ready_int == _last_flare_ready and (flares_available or tenths == _last_flare_tenths):
-		return
-	_last_flare_ready = ready_int
-	_last_flare_tenths = tenths
-	if flares_available:
-		_flare_status_label.text = "FLARES: READY [%s]" % _flare_binding_hint
+	var flare_hint: String = _get_action_hint("ship_deploy_flares")
+	if is_instance_valid(target_ship) and target_ship.is_flare_burst_in_progress() and not flares_available:
+		_flare_status_label.text = "FLARES: SALVO %d / %d [%s]" % [
+			target_ship.flares_remaining_in_magazine,
+			BaseShip.FLARE_TOTAL_COUNT,
+			flare_hint
+		]
+		_flare_status_label.add_theme_color_override(
+			"font_color",
+			Color(0.32, 0.94, 1.0)
+		)
+	elif flares_available:
+		_flare_status_label.text = "FLARES: READY (%d) [%s]" % [
+			BaseShip.FLARE_TOTAL_COUNT,
+			flare_hint
+		]
 		_flare_status_label.add_theme_color_override(
 			"font_color",
 			Color(0.35, 1.0, 0.48)
 		)
 	else:
 		_flare_status_label.text = "FLARES: %.1fs [%s]" % [
-			float(tenths) * 0.1,
-			_flare_binding_hint
+			maxf(0.0, cooldown_remaining),
+			flare_hint
 		]
 		_flare_status_label.add_theme_color_override(
 			"font_color",
@@ -618,45 +654,31 @@ func _update_combat_hud() -> void:
 		_hide_lock_target_marker()
 		return
 	var missile_mode: bool = target_ship.is_missile_mode
-	var mode_int: int = 1 if missile_mode else 0
-	if mode_int != _last_missile_mode:
-		_last_missile_mode = mode_int
-		crosshair.visible = not missile_mode
-		_lock_root.visible = missile_mode
-		if is_instance_valid(_weapon_mode_label):
-			_weapon_mode_label.text = (
-				"WEAPON: HOMING MISSILE [%s]"
-				if missile_mode
-				else "WEAPON: PRIMARY CANNONS [%s]"
-			) % _weapon_binding_hint
-
+	crosshair.visible = not missile_mode
+	_lock_root.visible = missile_mode
+	if is_instance_valid(_weapon_mode_label):
+		var weapon_hint: String = _get_action_hint("ship_toggle_weapon")
+		_weapon_mode_label.text = (
+			"WEAPON: HOMING MISSILE [%s]"
+			if missile_mode
+			else "WEAPON: PRIMARY CANNONS [%s]"
+		) % weapon_hint
 	if is_instance_valid(_flare_status_label):
 		_on_flares_changed(
 			target_ship.flares_ready,
 			target_ship.flare_cooldown_remaining
 		)
-
 	if is_instance_valid(_missile_ammo_label):
-		if (
-			target_ship.current_missiles != _last_missile_ammo
-			or target_ship.max_missiles != _last_max_missiles
-		):
-			_last_missile_ammo = target_ship.current_missiles
-			_last_max_missiles = target_ship.max_missiles
-			_missile_ammo_label.text = "MISSILES: %d / %d" % [
-				target_ship.current_missiles,
-				target_ship.max_missiles
-			]
-
+		_missile_ammo_label.text = "MISSILES: %d / %d" % [
+			target_ship.current_missiles,
+			target_ship.max_missiles
+		]
 	if is_instance_valid(_slowdown_status_label):
-		var slowdown_tenths: int = maxi(0, roundi(target_ship.slowdown_timer * 10.0))
-		if slowdown_tenths != _last_slowdown_tenths:
-			_last_slowdown_tenths = slowdown_tenths
-			_slowdown_status_label.visible = slowdown_tenths > 0
-			if slowdown_tenths > 0:
-				_slowdown_status_label.text = (
-					"ENGINES SLOWED %.1fs" % (float(slowdown_tenths) * 0.1)
-				)
+		_slowdown_status_label.visible = target_ship.slowdown_timer > 0.0
+		if target_ship.slowdown_timer > 0.0:
+			_slowdown_status_label.text = (
+				"ENGINES SLOWED %.1fs" % target_ship.slowdown_timer
+			)
 
 	if missile_mode:
 		var lock_progress: float = clampf(
@@ -664,43 +686,35 @@ func _update_combat_hud() -> void:
 			0.0,
 			1.0
 		)
+		_lock_root.scale = Vector2.ONE
+		_lock_progress_bar.size.x = LOCK_SQUARE_SIZE * lock_progress
 		var lock_is_valid: bool = is_instance_valid(target_ship.missile_lock_target)
-		var lock_percent: int = roundi(lock_progress * 100.0)
 		if lock_is_valid and lock_progress >= 1.0:
-			_lock_progress_bar.size.x = LOCK_SQUARE_SIZE
-			if _last_lock_visual_state != 2:
-				_last_lock_visual_state = 2
-				_lock_status_label.text = "LOCKED"
-				_set_lock_color(Color(1.0, 0.2, 0.16))
+			_lock_status_label.text = "LOCKED"
+			_set_lock_color(Color(1.0, 0.2, 0.16))
 		elif lock_is_valid:
-			_lock_progress_bar.size.x = LOCK_SQUARE_SIZE * lock_progress
-			if _last_lock_visual_state != 1:
-				_last_lock_visual_state = 1
-				_set_lock_color(Color(0.2, 0.9, 1.0))
-			if lock_percent != _last_lock_percent:
-				_last_lock_percent = lock_percent
-				_lock_status_label.text = "LOCKING %d%%" % lock_percent
+			_lock_status_label.text = "LOCKING %d%%" % roundi(lock_progress * 100.0)
+			_set_lock_color(Color(0.2, 0.9, 1.0))
 		else:
-			if _last_lock_visual_state != 0:
-				_last_lock_visual_state = 0
-				_last_lock_percent = -1
-				_lock_status_label.text = "SEARCHING..."
-				_lock_progress_bar.size.x = 0.0
-				_set_lock_color(Color(0.2, 0.9, 1.0))
-	else:
-		_last_lock_visual_state = -1
-		_last_lock_percent = -1
+			_lock_status_label.text = "SEARCHING..."
+			_lock_progress_bar.size.x = 0.0
+			_set_lock_color(Color(0.2, 0.9, 1.0))
 
 	var is_being_locked: bool = _is_target_locked()
 	var incoming_missile: bool = _has_incoming_missile()
+	var pulse: float = 0.58 + 0.42 * absf(sin(Time.get_ticks_msec() * 0.012))
 	_missile_lock_warning.visible = is_being_locked
-	if is_being_locked:
-		_missile_lock_warning.modulate.a = 0.58 + 0.42 * absf(sin(Time.get_ticks_msec() * 0.012))
+	_missile_lock_warning.modulate.a = pulse
 	_incoming_missile_warning.visible = incoming_missile
-	if incoming_missile:
-		_incoming_missile_warning.modulate.a = 0.45 + 0.55 * absf(
-			sin(Time.get_ticks_msec() * 0.025)
-		)
+	_incoming_missile_warning.modulate.a = 0.45 + 0.55 * absf(
+		sin(Time.get_ticks_msec() * 0.025)
+	)
+	if is_instance_valid(_spawn_protection_warning):
+		var sp_rem: float = target_ship.spawn_protection_timer
+		_spawn_protection_warning.visible = sp_rem > 0.01
+		if sp_rem > 0.01:
+			_spawn_protection_warning.text = "SPAWN PROTECTION — %.1fs" % sp_rem
+			_spawn_protection_warning.modulate.a = 0.72 + 0.28 * pulse
 	_update_lock_target_marker()
 
 
@@ -746,22 +760,16 @@ func _update_lock_target_marker() -> void:
 	_lock_target_diamond.scale = Vector2.ONE * marker_scale
 	_lock_target_diamond.modulate.a = pulse
 	_lock_target_distance_label.position = screen_point + Vector2(24.0, -28.0)
-	var target_dist_int: int = roundi(
+	_lock_target_distance_label.text = "%0.0f m" % (
 		active_camera.global_position.distance_to(locked_target.global_position)
 	)
-	if target_dist_int != _last_lock_target_distance:
-		_last_lock_target_distance = target_dist_int
-		_lock_target_distance_label.text = "%d m" % target_dist_int
 	_lock_target_distance_label.modulate.a = pulse
 	_lock_target_state_label.position = screen_point + Vector2(24.0, -8.0)
-	var target_lock_pct: int = 100 if is_fully_locked else roundi(lock_fraction * 100.0)
-	if target_lock_pct != _last_lock_target_percent:
-		_last_lock_target_percent = target_lock_pct
-		_lock_target_state_label.text = (
-			"LOCKED"
-			if is_fully_locked
-			else "LOCKING %d%%" % target_lock_pct
-		)
+	_lock_target_state_label.text = (
+		"LOCKED"
+		if is_fully_locked
+		else "LOCKING %d%%" % roundi(lock_fraction * 100.0)
+	)
 	_lock_target_state_label.modulate.a = pulse
 	_lock_target_diamond.visible = true
 	_lock_target_distance_label.visible = true
@@ -769,14 +777,9 @@ func _update_lock_target_marker() -> void:
 
 
 func _hide_lock_target_marker() -> void:
-	if _lock_target_diamond.visible:
-		_lock_target_diamond.visible = false
-	if _lock_target_distance_label.visible:
-		_lock_target_distance_label.visible = false
-	if _lock_target_state_label.visible:
-		_lock_target_state_label.visible = false
-	_last_lock_target_distance = -1
-	_last_lock_target_percent = -1
+	_lock_target_diamond.visible = false
+	_lock_target_distance_label.visible = false
+	_lock_target_state_label.visible = false
 
 
 func _set_lock_color(lock_color: Color) -> void:
@@ -866,14 +869,9 @@ func _update_waypoint_tracker(delta: float) -> void:
 	if target_is_visible:
 		_waypoint_diamond.position = projected_screen_point
 		_waypoint_info_label.position = projected_screen_point + Vector2(26.0, -28.0)
-		var dist_int: int = roundi(target_distance)
-		if dist_int != _last_waypoint_distance:
-			_last_waypoint_distance = dist_int
-			_waypoint_info_label.text = "%d m" % dist_int
+		_waypoint_info_label.text = "%0.0f m" % target_distance
 		_waypoint_progress_label.position = projected_screen_point + Vector2(26.0, -7.0)
-		if _race_target_progress != _last_waypoint_progress:
-			_last_waypoint_progress = _race_target_progress
-			_waypoint_progress_label.text = _race_target_progress
+		_waypoint_progress_label.text = _race_target_progress
 	else:
 		var camera_direction: Vector3 = (
 			active_camera.global_transform.basis.inverse() * target_offset
@@ -907,40 +905,33 @@ func _update_waypoint_tracker(delta: float) -> void:
 		_waypoint_callout_label.modulate.a = pulse
 		_waypoint_callout_label.scale = Vector2.ONE * (0.96 + pulse * 0.04)
 		_waypoint_callout_label.visible = true
-	elif _waypoint_callout_label.visible:
+	else:
 		_waypoint_callout_label.visible = false
 
 
-func _process(delta: float) -> void:
-	if not visible:
-		return
-
-	_fps_counter_refresh_remaining -= delta
+func _process(_delta: float) -> void:
+	_fps_counter_refresh_remaining -= _delta
 	if _fps_counter_refresh_remaining <= 0.0:
 		_fps_counter_refresh_remaining = 0.25
 		_update_fps_counter()
 	if not target_ship or target_ship.is_queued_for_deletion():
 		return
 
-	var spd_int: int = roundi(target_ship.velocity.length())
-	if is_instance_valid(speed_label) and spd_int != _last_displayed_speed:
-		_last_displayed_speed = spd_int
-		speed_label.text = "SPD: %3d m/s" % spd_int
+	var spd: float = target_ship.velocity.length()
+	if is_instance_valid(speed_label):
+		speed_label.text = "SPD: %3.0f m/s" % spd
 
-	var boost_int: int = 1 if target_ship.is_boosting else 0
-	if is_instance_valid(boost_label) and boost_int != _last_boost_state:
-		_last_boost_state = boost_int
+	if is_instance_valid(boost_label):
 		if target_ship.is_boosting:
 			boost_label.text = "BOOST [ACTIVE] [%s]" % _boost_binding_hint
 			boost_label.modulate = Color(0.2, 0.9, 1.0, 1.0)
 		else:
 			boost_label.text = "BOOST [READY] [%s]" % _boost_binding_hint
 			boost_label.modulate = Color(0.6, 0.7, 0.8, 0.7)
-
 	if _respawn_countdown_remaining > 0.0:
 		_respawn_countdown_remaining = maxf(
 			0.0,
-			_respawn_countdown_remaining - delta
+			_respawn_countdown_remaining - _delta
 		)
 		if is_instance_valid(_respawn_countdown_label):
 			_respawn_countdown_label.visible = _respawn_countdown_remaining > 0.0
@@ -948,7 +939,7 @@ func _process(delta: float) -> void:
 				_respawn_countdown_remaining
 			)
 	_update_combat_hud()
-	_update_waypoint_tracker(delta)
+	_update_waypoint_tracker(_delta)
 
 
 func _update_fps_counter() -> void:
@@ -984,16 +975,39 @@ func _on_weapon_fired(_hit_point: Vector3, hit_success: bool) -> void:
 func _on_scores_updated(scores: Dictionary) -> void:
 	if not is_instance_valid(scoreboard_label):
 		return
+	if SettingsManager.selected_game_mode == SettingsManager.GameMode.RACE:
+		scoreboard_label.visible = false
+		return
+	scoreboard_label.visible = true
 
-	var text: String = "=== DEATHMATCH ==="
-	for peer_id_value: Variant in scores:
+	var rows: Array[Dictionary] = []
+	for peer_id_value: Variant in scores.keys():
 		var peer_id: int = int(peer_id_value)
 		var stats: Dictionary = scores[peer_id_value] as Dictionary
-		var k: int = int(stats.get("kills", 0))
-		var d: int = int(stats.get("deaths", 0))
-		var player_name: String = NetworkManager.get_player_name(peer_id)
-		var label: String = "%s (%d)" % [player_name, peer_id]
-		if multiplayer.has_multiplayer_peer() and peer_id == multiplayer.get_unique_id():
+		rows.append({
+			"peer_id": peer_id,
+			"kills": int(stats.get("kills", 0)),
+			"deaths": int(stats.get("deaths", 0))
+		})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["kills"]) != int(b["kills"]):
+			return int(a["kills"]) > int(b["kills"])
+		return int(a["deaths"]) < int(b["deaths"])
+	)
+
+	var kill_limit: int = SettingsManager.dm_kill_limit
+	var header: String = (
+		"=== DEATHMATCH (FIRST TO %d) ===" % kill_limit
+		if (SettingsManager.selected_game_mode == SettingsManager.GameMode.DEATHMATCH and kill_limit > 0)
+		else "=== SCOREBOARD ==="
+	)
+	var local_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+	var text: String = header
+	for entry: Dictionary in rows:
+		var pid: int = int(entry["peer_id"])
+		var player_name: String = NetworkManager.get_player_name(pid)
+		var label: String = player_name
+		if pid == local_id:
 			label += " [YOU]"
-		text += "\n%s — K: %d | D: %d" % [label, k, d]
+		text += "\n%s — K: %d | D: %d" % [label, int(entry["kills"]), int(entry["deaths"])]
 	scoreboard_label.text = text

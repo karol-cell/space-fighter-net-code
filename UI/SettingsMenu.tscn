@@ -34,7 +34,7 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="PanelContainer" type="PanelContainer" parent="CenterContainer"]
-custom_minimum_size = Vector2(760, 570)
+custom_minimum_size = Vector2(840, 610)
 layout_mode = 2
 
 [node name="MarginContainer" type="MarginContainer" parent="CenterContainer/PanelContainer"]
@@ -56,7 +56,7 @@ text = "FLIGHT SETTINGS"
 horizontal_alignment = 1
 
 [node name="ScrollContainer" type="ScrollContainer" parent="CenterContainer/PanelContainer/MarginContainer/VBoxContainer"]
-custom_minimum_size = Vector2(700, 450)
+custom_minimum_size = Vector2(780, 410)
 layout_mode = 2
 size_flags_vertical = 3
 
