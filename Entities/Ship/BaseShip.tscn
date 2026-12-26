@@ -64,14 +64,14 @@ rings = 24
 
 [sub_resource type="Gradient" id="Gradient_engine_trail"]
 offsets = PackedFloat32Array(0, 0.07, 0.3, 0.62, 0.86, 1)
-colors = PackedColorArray(0.72, 0.92, 1, 0.14, 0.76, 0.84, 0.92, 0.08, 0.62, 0.68, 0.78, 0.03, 0.48, 0.54, 0.64, 0.01, 0.36, 0.42, 0.50, 0, 0.28, 0.32, 0.40, 0)
+colors = PackedColorArray(0.72, 0.92, 1, 0.14, 0.74, 0.82, 0.90, 0.09, 0.60, 0.66, 0.76, 0.05, 0.46, 0.52, 0.62, 0.02, 0.36, 0.42, 0.50, 0.006, 0.28, 0.32, 0.40, 0)
 
 [sub_resource type="GradientTexture1D" id="GradientTexture1D_engine_trail"]
 gradient = SubResource("Gradient_engine_trail")
 
 [sub_resource type="Gradient" id="Gradient_boost_engine_trail"]
 offsets = PackedFloat32Array(0, 0.05, 0.28, 0.62, 0.86, 1)
-colors = PackedColorArray(0.82, 0.97, 1, 0.92, 0.86, 0.9, 0.95, 0.8, 0.7, 0.76, 0.84, 0.6, 0.52, 0.58, 0.68, 0.36, 0.38, 0.44, 0.53, 0.15, 0.3, 0.35, 0.44, 0)
+colors = PackedColorArray(0.82, 0.97, 1, 0.90, 0.84, 0.89, 0.95, 0.76, 0.68, 0.75, 0.84, 0.50, 0.50, 0.57, 0.68, 0.22, 0.36, 0.43, 0.54, 0.055, 0.28, 0.33, 0.42, 0)
 
 [sub_resource type="GradientTexture1D" id="GradientTexture1D_boost_engine_trail"]
 gradient = SubResource("Gradient_boost_engine_trail")
@@ -326,8 +326,8 @@ omni_range = 6.0
 omni_attenuation = 1.45
 
 [node name="EngineTrail" type="GPUParticles3D" parent="VisualModel"]
-amount = 240
-lifetime = 2.6
+amount = 320
+lifetime = 5.2
 visibility_aabb = AABB(-1400, -1400, -1400, 2800, 2800, 2800)
 local_coords = false
 process_material = SubResource("ParticleProcessMaterial_engine_trail")
@@ -335,8 +335,8 @@ draw_pass_1 = SubResource("QuadMesh_normal_trail_particle")
 
 [node name="BoostEngineTrail" type="GPUParticles3D" parent="VisualModel"]
 emitting = false
-amount = 1280
-lifetime = 6.2
+amount = 1800
+lifetime = 12.4
 visibility_aabb = AABB(-1400, -1400, -1400, 2800, 2800, 2800)
 local_coords = false
 process_material = SubResource("ParticleProcessMaterial_boost_engine_trail")

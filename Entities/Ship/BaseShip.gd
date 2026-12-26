@@ -53,7 +53,7 @@ static var _cached_rcs_proc_mat: ParticleProcessMaterial = null
 @export var shield_regen_delay: float = 4.0
 
 @export_group("Weapon System")
-@export var fire_cooldown: float = 0.16
+@export var fire_cooldown: float = 0.08
 @export var laser_range: float = 780.0
 @export var laser_speed: float = 650.0
 @export var laser_damage: float = 40.0
@@ -863,7 +863,7 @@ func _update_unified_smoke_ribbon(delta: float, is_emitting: bool, boosting_now:
 		return
 	_ribbon_mesh_inst.visible = true
 
-	var max_age: float = 11.5 if boosting_now else 8.0
+	var max_age: float = 23.0 if boosting_now else 16.0
 	var nozzle_pos: Vector3 = (
 		engine_thruster.global_position
 		if is_instance_valid(engine_thruster)
@@ -935,8 +935,10 @@ func _update_unified_smoke_ribbon(delta: float, is_emitting: bool, boosting_now:
 			side_vec = global_transform.basis.x
 
 		var base_half_w: float = (1.35 if boosting_now else 0.72)
-		var half_w: float = lerpf(base_half_w, base_half_w * 3.6, pow(t_age, 0.65))
-		var alpha: float = (1.0 - pow(t_age, 1.35)) * (0.62 if boosting_now else 0.30)
+		var disperse_curve: float = pow(t_age, 0.52)
+		var half_w: float = lerpf(base_half_w, base_half_w * (7.2 if boosting_now else 4.8), disperse_curve)
+		var fade_out: float = 1.0 if t_age <= 0.5 else pow(maxf(0.0, 1.0 - ((t_age - 0.5) / 0.5)), 2.2)
+		var alpha: float = fade_out * (0.62 if boosting_now else 0.28)
 		var tint: Color = Color(0.76, 0.94, 1.0, alpha) if boosting_now else Color(0.68, 0.76, 0.86, alpha)
 		tint = tint.lerp(Color(0.46, 0.54, 0.64, alpha), clampf(t_age * 1.4, 0.0, 1.0))
 
@@ -2990,6 +2992,7 @@ func _spawn_explosion_effect(pos: Vector3) -> void:
 	_spawn_explosion_fireball_core(pos, scene_root)
 	_spawn_explosion_smoke_cloud(pos, scene_root)
 	_spawn_explosion_debris_streaks(pos, scene_root)
+	_spawn_explosion_smoking_chunks(pos, scene_root)
 
 
 func _spawn_explosion_flash_and_shockwave(pos: Vector3, scene_root: Node) -> void:
@@ -3132,8 +3135,8 @@ func _spawn_explosion_smoke_cloud(pos: Vector3, scene_root: Node) -> void:
 	smoke.explosiveness = 0.58 if is_ultra else 0.74
 	var base_amount: float = 280.0 if is_ultra else (140.0 if is_high_plus else 68.0)
 	smoke.amount = maxi(22, roundi(base_amount * budget))
-	var hold_sec: float = 6.0
-	var fade_sec: float = 3.0 if is_potato else 5.2
+	var hold_sec: float = 12.0 if is_ultra else (7.5 if is_high_plus else 4.5)
+	var fade_sec: float = 6.4 if is_ultra else (5.2 if is_high_plus else (3.0 if is_potato else 3.8))
 	smoke.lifetime = hold_sec + fade_sec
 
 	var proc_mat: ParticleProcessMaterial = ParticleProcessMaterial.new()
@@ -3150,21 +3153,27 @@ func _spawn_explosion_smoke_cloud(pos: Vector3, scene_root: Node) -> void:
 
 	var scale_curve: Curve = Curve.new()
 	scale_curve.add_point(Vector2(0.0, 0.30))
-	scale_curve.add_point(Vector2(0.18, 1.80))
-	scale_curve.add_point(Vector2(0.65, 3.60))
-	scale_curve.add_point(Vector2(1.0, 4.5))
+	scale_curve.add_point(Vector2(0.18, 1.75))
+	scale_curve.add_point(Vector2(0.65, 3.20))
+	scale_curve.add_point(Vector2(1.0, 5.4))
 	var scale_curve_tex: CurveTexture = CurveTexture.new()
 	scale_curve_tex.curve = scale_curve
 	proc_mat.scale_curve = scale_curve_tex
 
-	var hold_t: float = clampf(hold_sec / smoke.lifetime, 0.35, 0.75)
+	var hold_t: float = clampf(hold_sec / smoke.lifetime, 0.40, 0.72)
+	var mid_fade_t: float = lerpf(hold_t, 1.0, 0.48)
+	var late_fade_t: float = lerpf(hold_t, 1.0, 0.80)
 	var grad: Gradient = Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.06, hold_t, 1.0])
+	grad.offsets = PackedFloat32Array([0.0, 0.05, hold_t, mid_fade_t, late_fade_t, 1.0])
+	var peak_a: float = 0.76 if is_ultra else 0.54
+	var hold_a: float = 0.70 if is_ultra else 0.44
 	grad.colors = PackedColorArray([
-		Color(0.82, 0.90, 0.98, 0.0),
-		Color(0.76, 0.85, 0.94, 0.78 if is_ultra else 0.56),
-		Color(0.64, 0.72, 0.82, 0.72 if is_ultra else 0.46),
-		Color(0.45, 0.52, 0.62, 0.0)
+		Color(0.84, 0.91, 0.99, 0.0),
+		Color(0.78, 0.86, 0.95, peak_a),
+		Color(0.68, 0.76, 0.86, hold_a),
+		Color(0.58, 0.66, 0.76, hold_a * 0.42),
+		Color(0.48, 0.55, 0.65, hold_a * 0.11),
+		Color(0.40, 0.46, 0.55, 0.0)
 	])
 	var grad_tex: GradientTexture1D = GradientTexture1D.new()
 	grad_tex.gradient = grad
@@ -3254,6 +3263,149 @@ func _spawn_explosion_debris_streaks(pos: Vector3, scene_root: Node) -> void:
 	var cleanup_tween: Tween = debris.create_tween()
 	cleanup_tween.tween_interval(1.1)
 	cleanup_tween.tween_callback(debris.queue_free)
+
+
+func _spawn_explosion_smoking_chunks(pos: Vector3, scene_root: Node) -> void:
+	var is_potato: bool = SettingsManager.is_potato_particles_enabled()
+	var is_ultra: bool = _is_ultra_unified_trail_enabled()
+	var is_high_plus: bool = SettingsManager.is_high_realism_particles_enabled()
+	var budget: float = SettingsManager.get_particle_budget_multiplier()
+
+	var chunk_count: int = 3 if is_potato else (8 if is_ultra else (6 if is_high_plus else 4))
+	var smoke_lifetime: float = 2.6 if is_potato else (7.5 if is_ultra else (5.4 if is_high_plus else 3.8))
+	var flight_duration: float = 1.65 if is_potato else 2.5
+	var golden_angle: float = PI * (3.0 - sqrt(5.0))
+
+	var chunk_mesh: BoxMesh = BoxMesh.new()
+	chunk_mesh.size = Vector3(0.52, 0.24, 0.78)
+	var chunk_mat: StandardMaterial3D = StandardMaterial3D.new()
+	chunk_mat.albedo_color = Color(0.24, 0.26, 0.30, 1.0)
+	chunk_mat.metallic = 0.65
+	chunk_mat.roughness = 0.42
+	chunk_mat.emission_enabled = true
+	chunk_mat.emission = Color(1.0, 0.44, 0.10, 1.0)
+	chunk_mat.emission_energy_multiplier = 4.2
+	chunk_mesh.material = chunk_mat
+
+	var smoke_mat: StandardMaterial3D = StandardMaterial3D.new()
+	smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL if (is_high_plus or is_ultra) else BaseMaterial3D.SHADING_MODE_UNSHADED
+	smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smoke_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	smoke_mat.vertex_color_use_as_albedo = true
+	smoke_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smoke_mat.billboard_keep_scale = true
+	smoke_mat.albedo_texture = get_shared_smoke_puff_texture(is_high_plus or is_ultra)
+	if is_high_plus or is_ultra:
+		smoke_mat.backlight_enabled = true
+		smoke_mat.backlight = Color(0.45, 0.56, 0.68, 1.0)
+		smoke_mat.albedo_color = Color(0.96, 1.02, 1.08, 0.85)
+	var trail_quad: QuadMesh = QuadMesh.new()
+	trail_quad.size = Vector2(2.6, 2.6) if is_ultra else Vector2(2.1, 2.1)
+	trail_quad.material = smoke_mat
+
+	var scale_curve: Curve = Curve.new()
+	scale_curve.add_point(Vector2(0.0, 0.24))
+	scale_curve.add_point(Vector2(0.25, 0.92))
+	scale_curve.add_point(Vector2(0.65, 1.95))
+	scale_curve.add_point(Vector2(1.0, 3.3))
+	var scale_curve_tex: CurveTexture = CurveTexture.new()
+	scale_curve_tex.curve = scale_curve
+
+	var grad: Gradient = Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.08, 0.35, 0.72, 1.0])
+	var start_a: float = 0.68 if is_ultra else 0.50
+	grad.colors = PackedColorArray([
+		Color(1.0, 0.68, 0.30, start_a * 0.95),
+		Color(0.82, 0.88, 0.96, start_a),
+		Color(0.70, 0.78, 0.88, start_a * 0.72),
+		Color(0.56, 0.64, 0.74, start_a * 0.26),
+		Color(0.42, 0.48, 0.58, 0.0)
+	])
+	var grad_tex: GradientTexture1D = GradientTexture1D.new()
+	grad_tex.gradient = grad
+
+	var proc_mat: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	proc_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	proc_mat.emission_sphere_radius = 0.32
+	proc_mat.spread = 180.0
+	proc_mat.initial_velocity_min = 0.6
+	proc_mat.initial_velocity_max = 2.6
+	proc_mat.angular_velocity_min = -28.0
+	proc_mat.angular_velocity_max = 28.0
+	proc_mat.gravity = Vector3.ZERO
+	proc_mat.damping_min = 2.2
+	proc_mat.damping_max = 4.4
+	proc_mat.scale_min = 0.95
+	proc_mat.scale_max = 1.95 if is_ultra else 1.65
+	proc_mat.scale_curve = scale_curve_tex
+	proc_mat.color_ramp = grad_tex
+	proc_mat.attractor_interaction_enabled = not is_potato
+	if is_high_plus or is_ultra:
+		proc_mat.turbulence_enabled = true
+		proc_mat.turbulence_noise_strength = 1.6
+		proc_mat.turbulence_noise_scale = 4.6
+		proc_mat.turbulence_influence_min = 0.02
+		proc_mat.turbulence_influence_max = 0.16
+
+	var trail_amount: int = maxi(18, roundi((96.0 if is_ultra else 58.0) * budget))
+
+	for idx: int in range(chunk_count):
+		var t_fib: float = (float(idx) + 0.5) / float(chunk_count)
+		var y_dir: float = clampf(1.0 - 2.0 * t_fib + randf_range(-0.18, 0.18), -0.96, 0.96)
+		var r_xz: float = sqrt(maxf(0.0, 1.0 - y_dir * y_dir))
+		var theta: float = golden_angle * float(idx) + randf_range(-0.35, 0.35)
+		var fly_dir: Vector3 = Vector3(cos(theta) * r_xz, y_dir, sin(theta) * r_xz).normalized()
+		if fly_dir.length_squared() < 0.001:
+			fly_dir = Vector3.UP
+
+		var travel_dist: float = randf_range(34.0, 68.0) if not is_potato else randf_range(26.0, 48.0)
+		var start_pos: Vector3 = pos + fly_dir * 1.3
+		var end_pos: Vector3 = pos + fly_dir * travel_dist
+
+		var holder: Node3D = Node3D.new()
+		holder.name = "ExplosionChunk_%d" % idx
+		scene_root.add_child(holder)
+		holder.global_position = start_pos
+
+		var mesh_inst: MeshInstance3D = MeshInstance3D.new()
+		mesh_inst.mesh = chunk_mesh
+		mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mesh_inst.scale = Vector3(
+			randf_range(0.7, 1.5),
+			randf_range(0.6, 1.3),
+			randf_range(0.8, 1.6)
+		)
+		mesh_inst.rotation = Vector3(randf_range(0.0, TAU), randf_range(0.0, TAU), randf_range(0.0, TAU))
+		holder.add_child(mesh_inst)
+
+		var smoke_trail: GPUParticles3D = GPUParticles3D.new()
+		smoke_trail.amount = trail_amount
+		smoke_trail.lifetime = smoke_lifetime
+		smoke_trail.local_coords = false
+		smoke_trail.visibility_aabb = AABB(Vector3(-220.0, -220.0, -220.0), Vector3(440.0, 440.0, 440.0))
+		smoke_trail.process_material = proc_mat
+		smoke_trail.draw_pass_1 = trail_quad
+		smoke_trail.emitting = true
+		holder.add_child(smoke_trail)
+
+		var spin_target: Vector3 = mesh_inst.rotation + Vector3(
+			randf_range(-11.0, 11.0),
+			randf_range(-11.0, 11.0),
+			randf_range(-11.0, 11.0)
+		)
+		var move_tw: Tween = holder.create_tween()
+		move_tw.set_parallel(true)
+		move_tw.tween_property(holder, "global_position", end_pos, flight_duration).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		move_tw.tween_property(mesh_inst, "rotation", spin_target, flight_duration)
+		move_tw.tween_property(mesh_inst, "scale", Vector3.ONE * 0.05, flight_duration).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+		move_tw.chain().tween_callback(func() -> void:
+			if is_instance_valid(mesh_inst):
+				mesh_inst.visible = false
+			if is_instance_valid(smoke_trail):
+				smoke_trail.emitting = false
+		)
+		move_tw.tween_interval(smoke_lifetime + 0.5)
+		move_tw.tween_callback(holder.queue_free)
 
 
 @rpc("authority", "call_local", "reliable")
