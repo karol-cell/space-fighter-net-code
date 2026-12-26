@@ -361,7 +361,7 @@ func _try_pass_through(ship: BaseShip, is_plane_crossing: bool = false) -> void:
 	if (
 		gate_type == GateType.PATH
 		and not is_gate_active
-		and SettingsManager.selected_game_mode == SettingsManager.GameMode.RACE
+		and (SettingsManager.selected_game_mode == SettingsManager.GameMode.RACE or SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL)
 	):
 		return
 
@@ -383,7 +383,7 @@ func _try_pass_through(ship: BaseShip, is_plane_crossing: bool = false) -> void:
 		_apply_gate_effect(ship)
 	if (
 		gate_type != GateType.PATH
-		or SettingsManager.selected_game_mode != SettingsManager.GameMode.RACE
+		or (SettingsManager.selected_game_mode != SettingsManager.GameMode.RACE and SettingsManager.selected_game_mode != SettingsManager.GameMode.SOLO_TIME_TRIAL)
 	):
 		_show_gate_feedback(ship, shield_was_full)
 

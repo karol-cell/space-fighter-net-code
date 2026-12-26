@@ -52,8 +52,13 @@ var _session_hint_label: Label
 var _embedded_settings_menu: SettingsMenu
 
 
+func _is_solo_mode_active() -> bool:
+	return SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL or SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI
+
 func _ready() -> void:
 	layer = 105
+	if _is_solo_mode_active():
+		visible = false
 	_staged_session = _get_active_session_dict()
 	_build_ui()
 	_build_session_settings_modal()
@@ -73,6 +78,9 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _is_solo_mode_active():
+		visible = false
+		return
 	if not visible:
 		if is_instance_valid(_preview_viewport) and _preview_viewport.render_target_update_mode != SubViewport.UPDATE_DISABLED:
 			_preview_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -915,7 +923,10 @@ func _on_ready_pressed() -> void:
 	if _is_respawn_mode:
 		respawn_requested.emit(SettingsManager.selected_ship_index)
 		return
-	NetworkManager.toggle_ready.rpc()
+	if multiplayer.has_multiplayer_peer():
+		NetworkManager.toggle_ready.rpc()
+	else:
+		NetworkManager.toggle_ready()
 
 
 func _on_leave_pressed() -> void:

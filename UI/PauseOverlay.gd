@@ -173,6 +173,8 @@ func _is_match_lobby_visible() -> bool:
 
 
 func _return_to_lobby() -> void:
+	if SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL or SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI:
+		SettingsManager.reopen_single_player_menu = true
 	NetworkManager.disconnect_from_game()
 	multiplayer.multiplayer_peer = null
 	get_tree().paused = false

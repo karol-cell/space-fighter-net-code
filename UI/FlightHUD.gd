@@ -39,7 +39,6 @@ var _missile_ammo_label: Label
 var _flare_status_label: Label
 var _slowdown_status_label: Label
 var _lock_root: Control
-var _lock_corner_segments: Array[ColorRect] = []
 var _lock_progress_bar: ColorRect
 var _lock_status_label: Label
 var _lock_target_diamond: Line2D
@@ -151,13 +150,13 @@ class _DualHudCanvas extends Control:
 
 	func _draw_corner_frame(rect: Rect2, arm: float, col: Color, width: float = 2.0) -> void:
 		var tl: Vector2 = rect.position
-		var tr: Vector2 = Vector2(rect.end.x, rect.position.y)
+		var tr_pt: Vector2 = Vector2(rect.end.x, rect.position.y)
 		var bl: Vector2 = Vector2(rect.position.x, rect.end.y)
 		var br: Vector2 = rect.end
 		draw_line(tl, tl + Vector2(arm, 0.0), col, width, true)
 		draw_line(tl, tl + Vector2(0.0, arm), col, width, true)
-		draw_line(tr, tr + Vector2(-arm, 0.0), col, width, true)
-		draw_line(tr, tr + Vector2(0.0, arm), col, width, true)
+		draw_line(tr_pt, tr_pt + Vector2(-arm, 0.0), col, width, true)
+		draw_line(tr_pt, tr_pt + Vector2(0.0, arm), col, width, true)
 		draw_line(bl, bl + Vector2(arm, 0.0), col, width, true)
 		draw_line(bl, bl + Vector2(0.0, -arm), col, width, true)
 		draw_line(br, br + Vector2(-arm, 0.0), col, width, true)
@@ -2133,7 +2132,7 @@ func _process(delta: float) -> void:
 
 
 func _update_fps_counter() -> void:
-	_cached_fps_value = Engine.get_frames_per_second()
+	_cached_fps_value = roundi(Engine.get_frames_per_second())
 	if not is_instance_valid(_fps_counter_label):
 		return
 	_fps_counter_label.visible = (

@@ -95,6 +95,19 @@ func _ready() -> void:
 	_update_steam_ui()
 	_show_state(MenuState.HOME)
 
+	# SINGLE_PLAYER_ROUTER_WIRED
+	for old_name in ["SoloTestingMenuHook", "SinglePlayerModeRouter"]:
+		var existing := get_node_or_null(old_name)
+		if existing != null:
+			existing.queue_free()
+	if ResourceLoader.exists("res://UI/SinglePlayerModeRouter.gd"):
+		var sp_script := load("res://UI/SinglePlayerModeRouter.gd") as Script
+		if sp_script != null:
+			var router: Node = sp_script.new()
+			router.name = "SinglePlayerModeRouter"
+			add_child(router)
+
+
 
 func _process(delta: float) -> void:
 	_refresh_connected_joypads()
@@ -135,7 +148,12 @@ func _on_settings_manager_changed() -> void:
 func _apply_menu_viewport_quality() -> void:
 	var low_perf: bool = SettingsManager.particles_quality == SettingsManager.PARTICLES_LOW
 	if is_instance_valid(backdrop_subviewport):
-		backdrop_subviewport.size = Vector2i(854, 480) if low_perf else Vector2i(1280, 720)
+		var container: SubViewportContainer = backdrop_subviewport.get_parent() as SubViewportContainer
+		if container != null and container.stretch:
+			# Skip manual resize if container is in stretch mode
+			pass
+		else:
+			backdrop_subviewport.size = Vector2i(854, 480) if low_perf else Vector2i(1280, 720)
 	if is_instance_valid(ship_preview_subviewport):
 		ship_preview_subviewport.msaa_3d = (
 			Viewport.MSAA_DISABLED
@@ -324,9 +342,8 @@ func _build_play_screen() -> void:
 	host_steam_button.show()
 	host_steam_button.text = "HOST STEAM LOBBY"
 	_move_control(host_local_button, setup_content)
-	host_local_button.show()
-	host_local_button.text = "SOLO / LOCAL LAUNCH"
-	var local_host_button: Button = _make_button("LOCAL HOST", Vector2(0.0, 46.0))
+	host_local_button.hide()
+	var local_host_button: Button = _make_button("HOST LAN SERVER", Vector2(0.0, 46.0))
 	setup_content.add_child(local_host_button)
 	local_host_button.pressed.connect(_on_host_local_pressed)
 	_move_control(status_label, setup_content)
@@ -592,6 +609,9 @@ func _refresh_connected_joypads() -> void:
 
 
 func _on_play_pressed() -> void:
+	if SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL or SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI:
+		SettingsManager.selected_game_mode = SettingsManager.GameMode.RACE
+		_update_mode_buttons()
 	_show_state(MenuState.PLAY)
 
 

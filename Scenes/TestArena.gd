@@ -62,6 +62,10 @@ var _loading_progress_bar: ProgressBar
 var _progress_tween: Tween
 var _test_environment_root: Node3D
 var _test_lock_turret: TargetDummy = null
+var _ai_duel_bot_ship: BaseShip = null
+var _ai_duel_rig: AIRig = null
+var _solo_player_kills: int = 0
+var _solo_ai_kills: int = 0
 
 @onready var ships_node: Node3D = $Ships
 @onready var flight_hud: FlightHUD = $FlightHUD
@@ -195,6 +199,8 @@ func _initialize_arena(
 		game_mode_value != SettingsManager.GameMode.TEST_ENVIRONMENT
 		and game_mode_value != SettingsManager.GameMode.RACE
 		and game_mode_value != SettingsManager.GameMode.DEATHMATCH
+		and game_mode_value != SettingsManager.GameMode.SOLO_TIME_TRIAL
+		and game_mode_value != SettingsManager.GameMode.SOLO_DUEL_AI
 	):
 		push_error("TestArena received an unsupported game mode.")
 		return
@@ -255,6 +261,26 @@ func _initialize_arena(
 		_finish_arena_setup()
 		await _fade_out_loading_overlay()
 		_try_initialize_local_gameplay()
+		return
+
+	if active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL or active_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI:
+		var is_tt: bool = (active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL)
+		if is_tt and SettingsManager.solo_time_trial_seed != 0:
+			match_seed = SettingsManager.solo_time_trial_seed
+		_set_loading_progress(15.0, "Generating Single Player spherical sector...")
+		_arena_generator = ArenaGenerator.new()
+		_arena_generator.progress_updated.connect(_on_arena_generation_progress)
+		if not await _arena_generator.generate_deathmatch_arena(match_seed, _generated_arena, 0 if is_tt else 1, not is_tt):
+			return
+		if is_tt:
+			_build_solo_time_trial_course()
+		else:
+			spawn_transforms = _arena_generator.spawn_transforms
+			_initialize_arena_powerup_gates()
+		_arena_generated = true
+		_finish_arena_setup()
+		await _fade_out_loading_overlay()
+		launch_match()
 		return
 
 	# RACE mode
@@ -432,7 +458,7 @@ func _enter_prematch_lobby() -> void:
 		flight_hud.set_match_timer_display("", "", Color.WHITE, false)
 	if is_instance_valid(_lobby_overlay):
 		_lobby_overlay.set_respawn_mode(false)
-		_lobby_overlay.visible = true
+		_lobby_overlay.visible = not _is_solo_singleplayer_mode()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if is_instance_valid(_flight_rig):
 		_flight_rig.set_controls_paused(true)
@@ -486,9 +512,9 @@ func _process(delta: float) -> void:
 			_race_countdown_go_timer = 0.85
 			flight_hud.set_race_countdown(_intro_go_word)
 			_set_race_countdown_locked(false)
-			if active_game_mode == SettingsManager.GameMode.RACE:
+			if active_game_mode == SettingsManager.GameMode.RACE or active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL:
 				_race_start_msec = Time.get_ticks_msec()
-			elif active_game_mode == SettingsManager.GameMode.DEATHMATCH:
+			elif active_game_mode == SettingsManager.GameMode.DEATHMATCH or active_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI:
 				_dm_timer_active = true
 
 	_update_active_match_timers_and_hud(delta)
@@ -592,6 +618,11 @@ func _update_active_match_timers_and_hud(delta: float) -> void:
 				Color(0.24, 0.92, 1.0),
 				true
 			)
+	elif active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL:
+		var tt_s: float = float(Time.get_ticks_msec() - _race_start_msec) / 1000.0 if _race_start_msec > 0 else 0.0
+		flight_hud.set_match_timer_display("TIME TRIAL  |  %s" % _format_race_time(tt_s), "CHECKPOINT %d / %d" % [mini(_local_route_index + 1, maxi(1, _local_route.size())), _local_route.size()], Color(0.26, 0.94, 1.0), true)
+	elif active_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI:
+		flight_hud.set_match_timer_display("1v1 AI DUEL  |  YOU %d : %d AI" % [_solo_player_kills, _solo_ai_kills], "FIRST TO %d KILLS" % SettingsManager.solo_duel_ai_target_kills, Color(1.0, 0.62, 0.24), true)
 	else:
 		flight_hud.set_match_timer_display(
 			"TEST ENVIRONMENT  |  FREE FLIGHT",
@@ -758,9 +789,9 @@ func _spawn_ship(peer_id: int) -> void:
 
 
 func _position_ship_for_active_mode(ship: BaseShip) -> void:
-	if active_game_mode == SettingsManager.GameMode.RACE:
+	if active_game_mode == SettingsManager.GameMode.RACE or active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL:
 		_position_ship_for_race(ship)
-	elif active_game_mode == SettingsManager.GameMode.DEATHMATCH:
+	elif active_game_mode == SettingsManager.GameMode.DEATHMATCH or active_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI:
 		_position_ship_for_deathmatch(ship)
 	else:
 		var pos: Vector3 = _get_spawn_position(ship.owner_peer_id)
@@ -808,9 +839,9 @@ func _instantiate_ship(peer_id: int, ship_index: int) -> BaseShip:
 	ship.name = "Ship_%d" % peer_id
 	ship.owner_peer_id = peer_id
 	ship.set_multiplayer_authority(SERVER_PEER_ID)
-	if active_game_mode == SettingsManager.GameMode.RACE and not spawn_transforms.is_empty():
+	if (active_game_mode == SettingsManager.GameMode.RACE or active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL) and not spawn_transforms.is_empty():
 		ship.transform = _get_race_start_transform(peer_id)
-	elif active_game_mode == SettingsManager.GameMode.DEATHMATCH and not spawn_transforms.is_empty():
+	elif (active_game_mode == SettingsManager.GameMode.DEATHMATCH or active_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI) and not spawn_transforms.is_empty():
 		var slot: int = posmod(_get_spawn_slot(peer_id), spawn_transforms.size())
 		ship.transform = spawn_transforms[slot]
 	else:
@@ -1091,9 +1122,11 @@ func request_respawn_with_ship(ship_index: int) -> void:
 
 
 func _on_ship_destroyed(ship: BaseShip, _attacker_id: int) -> void:
-	if ship == local_ship:
-		if active_game_mode == SettingsManager.GameMode.RACE:
-			return # Race handles its own auto-respawn
+	if active_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI:
+		_handle_solo_duel_ship_destroyed(ship)
+		return
+	if ship == local_ship and (active_game_mode == SettingsManager.GameMode.RACE or active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL):
+		return
 		handle_peer_ship_destroyed(ship.owner_peer_id)
 
 
@@ -1209,7 +1242,7 @@ func _try_initialize_local_gameplay() -> void:
 	flight_hud.visible = true
 	flight_hud.release_flight_ui_focus()
 	local_ship.camera_3d.make_current()
-	if active_game_mode == SettingsManager.GameMode.RACE:
+	if active_game_mode == SettingsManager.GameMode.RACE or active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL:
 		_resolve_local_race_route()
 		_try_initialize_race_gameplay()
 	elif _flight_rig != null:
@@ -1249,20 +1282,26 @@ func launch_match() -> void:
 			_request_local_ship_sync()
 	else:
 		_spawn_ship(SERVER_PEER_ID)
+		if _is_solo_singleplayer_mode():
+			_try_bind_local_ship(SERVER_PEER_ID)
 
 	if is_instance_valid(_flight_rig):
 		_flight_rig.set_controls_paused(false)
 	if is_instance_valid(local_ship):
 		_try_initialize_local_gameplay()
 
-	if active_game_mode == SettingsManager.GameMode.RACE:
+	if active_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI:
+		_solo_player_kills = 0
+		_solo_ai_kills = 0
+		_spawn_solo_duel_ai_bot()
+	if active_game_mode == SettingsManager.GameMode.RACE or active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL:
 		_set_race_countdown_locked(true)
 		if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 			if multiplayer.has_multiplayer_peer():
 				_start_race_countdown.rpc("GO!")
 			else:
 				_start_race_countdown("GO!")
-	elif active_game_mode == SettingsManager.GameMode.DEATHMATCH:
+	elif active_game_mode == SettingsManager.GameMode.DEATHMATCH or active_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI:
 		_set_race_countdown_locked(true)
 		if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 			if multiplayer.has_multiplayer_peer():
@@ -1448,7 +1487,7 @@ func _position_local_ship() -> void:
 
 func _position_ship_for_race(ship: BaseShip) -> void:
 	if (
-		active_game_mode != SettingsManager.GameMode.RACE
+		(active_game_mode != SettingsManager.GameMode.RACE and active_game_mode != SettingsManager.GameMode.SOLO_TIME_TRIAL)
 		or spawn_transforms.is_empty()
 		or ship.owner_peer_id <= 0
 	):
@@ -1523,6 +1562,7 @@ func _set_ship_race_countdown_locked(ship: BaseShip) -> void:
 		(
 			active_game_mode == SettingsManager.GameMode.RACE
 			or active_game_mode == SettingsManager.GameMode.DEATHMATCH
+			or _is_solo_singleplayer_mode()
 		)
 		and _race_countdown_timer > 0.0
 	)
@@ -1539,6 +1579,7 @@ func _start_race_countdown(go_word: String = "GO!") -> void:
 	if (
 		active_game_mode != SettingsManager.GameMode.RACE
 		and active_game_mode != SettingsManager.GameMode.DEATHMATCH
+		and not _is_solo_singleplayer_mode()
 	):
 		return
 	_intro_go_word = go_word
@@ -1557,7 +1598,7 @@ func _align_local_rig_to_spawn(ship: BaseShip) -> void:
 
 
 func _resolve_local_race_route() -> void:
-	if active_game_mode != SettingsManager.GameMode.RACE:
+	if active_game_mode != SettingsManager.GameMode.RACE and active_game_mode != SettingsManager.GameMode.SOLO_TIME_TRIAL:
 		return
 	var peer_id: int = (
 		multiplayer.get_unique_id()
@@ -1577,7 +1618,7 @@ func _resolve_local_race_route() -> void:
 
 func _try_initialize_race_gameplay() -> void:
 	if (
-		active_game_mode != SettingsManager.GameMode.RACE
+		(active_game_mode != SettingsManager.GameMode.RACE and active_game_mode != SettingsManager.GameMode.SOLO_TIME_TRIAL)
 		or _is_in_lobby
 		or not _arena_generated
 		or not is_instance_valid(local_ship)
@@ -1826,12 +1867,15 @@ func _on_gate_passed(ship: BaseShip, gate: FPVGate) -> void:
 			"CHECKPOINT %d CLEARED" % _local_route_index,
 			Color(1.0, 0.82, 0.15)
 		)
+	if active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL and _local_route_index >= _local_route.size():
+		_finish_solo_time_trial()
+		return
 	_set_current_race_target()
 
 
 func _physics_process(_delta: float) -> void:
 	if (
-		active_game_mode != SettingsManager.GameMode.RACE
+		(active_game_mode != SettingsManager.GameMode.RACE and active_game_mode != SettingsManager.GameMode.SOLO_TIME_TRIAL)
 		or not _race_gameplay_ready
 		or _local_player_finished
 		or _local_route.is_empty()
@@ -1848,7 +1892,8 @@ func _physics_process(_delta: float) -> void:
 		return
 
 	if (
-		is_instance_valid(local_ship)
+		active_game_mode == SettingsManager.GameMode.RACE
+		and is_instance_valid(local_ship)
 		and (
 			local_ship.global_position.distance_to(Vector3.ZERO)
 			<= ArenaGenerator.HUB_RADIUS + 6.0
@@ -2495,3 +2540,145 @@ func _free_loading_overlay() -> void:
 	_loading_layer.queue_free()
 	_loading_layer = null
 	_loading_root = null
+
+func _is_solo_singleplayer_mode() -> bool:
+	return active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL or active_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI or SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL or SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI
+
+func _build_solo_time_trial_course() -> void:
+	var plan: Dictionary = TimeTrialCourseGenerator.generate_course_plan(ArenaGenerator.DM_BOUNDARY_SHELL_RADIUS, SettingsManager.solo_time_trial_checkpoints, match_seed, Vector3.ZERO, _arena_generator._moon_positions, _arena_generator._moon_radii)
+	var root_c: Node3D = Node3D.new()
+	root_c.name = "TimeTrialCourse"
+	_generated_arena.add_child(root_c)
+	checkpoint_gates.clear()
+	spawn_transforms.clear()
+	var raw_g: Variant = plan.get("gates", [])
+	var entries: Array = []
+	if raw_g is Array:
+		entries = raw_g
+	for i: int in range(entries.size()):
+		var item: Dictionary = entries[i] as Dictionary
+		var gp: Vector3 = item.get("position", Vector3.ZERO) as Vector3
+		var gf: Vector3 = (item.get("forward", Vector3.FORWARD) as Vector3).normalized()
+		if gf.length_squared() < 0.001:
+			gf = Vector3.FORWARD
+		var is_last: bool = (i == entries.size() - 1)
+		var gate: FPVGate = (CHECKPOINT_GATE_SCENE if is_last else LARGE_GATE_SCENE).instantiate() as FPVGate
+		gate.name = "TTGate_%02d" % (i + 1)
+		gate.gate_type = FPVGate.GateType.PATH
+		gate.gate_size = FPVGate.GateSize.CHECKPOINT if is_last else FPVGate.GateSize.LARGE
+		root_c.add_child(gate)
+		gate.global_transform = Transform3D(Basis.looking_at(gf, Vector3.FORWARD if absf(gf.dot(Vector3.UP)) > 0.98 else Vector3.UP), gp)
+		checkpoint_gates.append(gate)
+	var fp: Vector3 = checkpoint_gates[0].global_position if not checkpoint_gates.is_empty() else Vector3(0.0, 20.0, -140.0)
+	var ff: Vector3 = (-checkpoint_gates[0].global_transform.basis.z).normalized() if not checkpoint_gates.is_empty() else Vector3.FORWARD
+	var sp: Vector3 = fp - ff * 115.0
+	spawn_transforms.append(Transform3D(Basis.looking_at(ff, Vector3.FORWARD if absf(ff.dot(Vector3.UP)) > 0.98 else Vector3.UP), sp))
+	var route_arr: Array = []
+	for g_n: FPVGate in checkpoint_gates:
+		route_arr.append(g_n)
+	_player_routes[SERVER_PEER_ID] = route_arr
+
+func _finish_solo_time_trial() -> void:
+	if _local_player_finished:
+		return
+	_local_player_finished = true
+	_match_completed = true
+	var ms: int = maxi(1, Time.get_ticks_msec() - _race_start_msec)
+	if SettingsManager.solo_time_trial_best_ms <= 0 or ms < SettingsManager.solo_time_trial_best_ms:
+		SettingsManager.solo_time_trial_best_ms = ms
+		SettingsManager.save_settings()
+	_show_solo_end_screen("TIME TRIAL COMPLETE", "TIME: %s  •  BEST: %s" % [_format_race_time(float(ms) / 1000.0), _format_race_time(float(SettingsManager.solo_time_trial_best_ms) / 1000.0)])
+
+func _spawn_solo_duel_ai_bot() -> void:
+	if is_instance_valid(_ai_duel_rig):
+		_ai_duel_rig.queue_free()
+	if is_instance_valid(_ai_duel_bot_ship):
+		_ai_duel_bot_ship.queue_free()
+	var pool: Array[int] = SettingsManager.get_ai_default_ship_indices()
+	var b_arch: int = pool[posmod(match_seed, pool.size())]
+	NetworkManager.player_names[-1] = "AI BOT"
+	var bot: BaseShip = BASE_SHIP_SCENE.instantiate() as BaseShip
+	bot.name = "Ship_AI_1"
+	bot.owner_peer_id = -1
+	bot.set_multiplayer_authority(SERVER_PEER_ID)
+	bot.selected_ship_index = b_arch
+	ships_node.add_child(bot)
+	bot.set_as_local_player(false)
+	bot.set_selected_ship_index(b_arch)
+	bot.set_race_respawn_destination(null, spawn_transforms)
+	var p_pos: Vector3 = Vector3(0.0, 12.0, 240.0)
+	var b_pos: Vector3 = Vector3(0.0, -12.0, -240.0)
+	if is_instance_valid(local_ship):
+		local_ship.global_transform = Transform3D(Basis.looking_at((b_pos - p_pos).normalized(), Vector3.UP), p_pos)
+		local_ship._spawn_transform = local_ship.global_transform
+	bot.global_transform = Transform3D(Basis.looking_at((p_pos - b_pos).normalized(), Vector3.UP), b_pos)
+	bot._spawn_transform = bot.global_transform
+	bot.ship_destroyed.connect(_on_ship_destroyed)
+	_ai_duel_bot_ship = bot
+	var ar: AIRig = AIRig.new()
+	ar.name = "AIRig_Duel"
+	ar.ship = bot
+	ar.target_ship = local_ship
+	ar.arena_radius = ArenaGenerator.DM_BOUNDARY_SHELL_RADIUS
+	ar.difficulty = SettingsManager.solo_duel_ai_difficulty
+	add_child(ar)
+	_ai_duel_rig = ar
+
+func _handle_solo_duel_ship_destroyed(victim: BaseShip) -> void:
+	if _match_completed:
+		return
+	var cap: int = maxi(1, SettingsManager.solo_duel_ai_target_kills)
+	if victim == _ai_duel_bot_ship:
+		_solo_player_kills += 1
+		if _solo_player_kills >= cap:
+			_match_completed = true
+			_show_solo_end_screen("VICTORY — AI DEFEATED", "SCORE: YOU %d : %d AI" % [_solo_player_kills, _solo_ai_kills])
+			return
+		victim._respawn_authoritative.call_deferred(SERVER_PEER_ID)
+	elif victim == local_ship:
+		_solo_ai_kills += 1
+		if _solo_ai_kills >= cap:
+			_match_completed = true
+			_show_solo_end_screen("DEFEAT — AI VICTORIOUS", "SCORE: YOU %d : %d AI" % [_solo_player_kills, _solo_ai_kills])
+			return
+		victim._respawn_authoritative.call_deferred(-1)
+
+func _show_solo_end_screen(hdr: String, sub: String) -> void:
+	if is_instance_valid(_flight_rig):
+		_flight_rig.set_controls_paused(true)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _race_standings_layer != null:
+		_race_standings_layer.queue_free()
+	_race_standings_layer = CanvasLayer.new()
+	_race_standings_layer.layer = 115
+	add_child(_race_standings_layer)
+	var cc: CenterContainer = CenterContainer.new()
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_race_standings_layer.add_child(cc)
+	var p: PanelContainer = PanelContainer.new()
+	p.custom_minimum_size = Vector2(480.0, 220.0)
+	cc.add_child(p)
+	var vb: VBoxContainer = VBoxContainer.new()
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 14)
+	p.add_child(vb)
+	for txt: String in [hdr, sub]:
+		var l: Label = Label.new()
+		l.text = txt
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vb.add_child(l)
+	var hb: HBoxContainer = HBoxContainer.new()
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 12)
+	vb.add_child(hb)
+	var b1: Button = Button.new()
+	b1.text = "PLAY AGAIN"
+	b1.custom_minimum_size = Vector2(180.0, 42.0)
+	b1.pressed.connect(func() -> void: get_tree().reload_current_scene())
+	hb.add_child(b1)
+	var b2: Button = Button.new()
+	b2.text = "SINGLE PLAYER MENU"
+	b2.custom_minimum_size = Vector2(200.0, 42.0)
+	b2.pressed.connect(func() -> void: SettingsManager.reopen_single_player_menu = true; _return_to_main_menu())
+	hb.add_child(b2)
+	b1.grab_focus()

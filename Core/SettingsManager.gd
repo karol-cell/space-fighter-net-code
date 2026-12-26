@@ -4,7 +4,7 @@ extends Node
 
 signal settings_changed
 
-enum GameMode { TEST_ENVIRONMENT, RACE, DEATHMATCH }
+enum GameMode { TEST_ENVIRONMENT, RACE, DEATHMATCH, SOLO_TIME_TRIAL, SOLO_DUEL_AI }
 
 const SAVE_PATH: String = "user://settings.cfg"
 
@@ -82,6 +82,7 @@ const DM_KILL_LIMIT_OPTIONS: Array[int] = [5, 10, 15, 25, 0]
 const DM_SPAWN_PROTECTION_OPTIONS: Array[float] = [0.0, 3.0, 5.0]
 const MOON_DENSITY_OPTIONS: Array[int] = [0, 1, 2]
 const RACE_CHECKPOINT_OPTIONS: Array[int] = [4, 6, 8, 10]
+const SOLO_TT_CHECKPOINT_OPTIONS: Array[int] = [5, 6, 7, 8, 9, 10]
 const RACE_TIME_LIMIT_OPTIONS: Array[int] = [180, 300, 600, 0]
 
 const REBINDABLE_ACTIONS: Array[String] = [
@@ -124,7 +125,7 @@ const ACTION_DISPLAY_NAMES: Dictionary = {
 	"ship_yaw_right": "Yaw right",
 	"ship_toggle_camera": "Toggle camera",
 	"ship_toggle_mouse_flight": "Toggle mouse flight",
-	"ship_toggle_targeting": "Toggle HUD target tracking"
+	"ship_toggle_targeting": "Toggle HUD target brackets"
 }
 
 var SHIP_ARCHETYPE_COUNT: int:
@@ -173,6 +174,12 @@ var hud_show_warnings: bool = true
 var hud_show_hitmarker: bool = true
 var hud_show_damage_vignette: bool = true
 var hud_show_waypoints: bool = true
+var solo_time_trial_checkpoints: int = 7
+var solo_time_trial_seed: int = 0
+var solo_time_trial_best_ms: int = -1
+var solo_duel_ai_difficulty: int = 1
+var solo_duel_ai_target_kills: int = 3
+var reopen_single_player_menu: bool = false
 
 var quality_preset: int = QUALITY_PRESET_MEDIUM
 var render_scale_index: int = 3
@@ -667,6 +674,9 @@ func load_settings() -> void:
 		hud_show_hitmarker = _read_bool(config, "hud", "hud_show_hitmarker", true)
 		hud_show_damage_vignette = _read_bool(config, "hud", "hud_show_damage_vignette", true)
 		hud_show_waypoints = _read_bool(config, "hud", "hud_show_waypoints", true)
+		solo_time_trial_checkpoints = _read_int(config, "hud", "solo_time_trial_checkpoints", 7, 5, 10)
+		solo_time_trial_best_ms = _read_int(config, "hud", "solo_time_trial_best_ms", -1, -1, 36000000)
+		solo_duel_ai_difficulty = _read_int(config, "hud", "solo_duel_ai_difficulty", 1, 0, 2)
 
 	var default_preset: int = _get_platform_default_quality_preset()
 	_apply_preset_fields_internal(default_preset)
@@ -1485,6 +1495,9 @@ func save_settings() -> void:
 	config.set_value("hud", "hud_show_hitmarker", hud_show_hitmarker)
 	config.set_value("hud", "hud_show_damage_vignette", hud_show_damage_vignette)
 	config.set_value("hud", "hud_show_waypoints", hud_show_waypoints)
+	config.set_value("hud", "solo_time_trial_checkpoints", solo_time_trial_checkpoints)
+	config.set_value("hud", "solo_time_trial_best_ms", solo_time_trial_best_ms)
+	config.set_value("hud", "solo_duel_ai_difficulty", solo_duel_ai_difficulty)
 
 	config.set_value("graphics", "quality_preset", quality_preset)
 	config.set_value("graphics", "render_scale_index", render_scale_index)

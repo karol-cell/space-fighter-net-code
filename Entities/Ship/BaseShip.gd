@@ -265,7 +265,7 @@ func _is_arena_player_ship() -> bool:
 		not is_practice_dummy
 		and get_parent() != null
 		and get_parent().name == "Ships"
-		and owner_peer_id > 0
+		and owner_peer_id != 0
 	)
 
 
@@ -3004,7 +3004,7 @@ func apply_damage(amount: float, attacker_peer_id: int = 0, hit_pos: Vector3 = V
 			_set_ship_visibility(false)
 
 		# Only auto-respawn in RACE mode
-		if SettingsManager.selected_game_mode == SettingsManager.GameMode.RACE:
+		if SettingsManager.selected_game_mode == SettingsManager.GameMode.RACE or SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL:
 			_respawn_authoritative.call_deferred(attacker_peer_id)
 
 
@@ -3816,7 +3816,7 @@ func _choose_open_respawn_transform() -> Transform3D:
 		return _spawn_transform
 
 	var ships: Array[Node] = get_tree().get_nodes_in_group("base_ship")
-	if SettingsManager.selected_game_mode == SettingsManager.GameMode.DEATHMATCH:
+	if SettingsManager.selected_game_mode == SettingsManager.GameMode.DEATHMATCH or SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_DUEL_AI:
 		var best_idx: int = randi_range(0, _respawn_spawn_transforms.size() - 1)
 		var best_min_enemy_dist: float = -1.0
 		for offset: int in range(_respawn_spawn_transforms.size()):
