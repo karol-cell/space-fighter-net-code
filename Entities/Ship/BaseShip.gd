@@ -17,13 +17,27 @@ const FLARE_SALVO_INTERVAL_SEC: float = 0.5
 const MUZZLE_FLASH_PEAK_ENERGY: float = 4.8
 const MUZZLE_FLASH_DECAY_RATE: float = 68.0
 const MISSILE_LOCK_TIME: float = 2.0
+const MISSILE_TARGET_SWITCH_HOLD_SEC: float = 0.5
 const MISSILE_LOCK_RANGE: float = 1300.0
 const MISSILE_LOCK_SCREEN_RADIUS: float = 120.0
+const HUD_INNER_ZONE_HEIGHT_RATIO: float = 0.21
+const HUD_OUTER_ZONE_HEIGHT_RATIO: float = 0.43
+const PLASMA_BOLT_PROXIMITY_RADIUS: float = 1.45
 const MISSILE_FIRE_COOLDOWN_SEC: float = 1.5
 const MISSILE_SLOW_DURATION: float = 5.0
 const MISSILE_SLOW_FACTOR: float = 0.50
 const RESPAWN_DELAY_SEC: float = 3.0
+const SHIELD_OVERLOAD_BONUS_RATIO: float = 0.25
+const SHIELD_OVERLOAD_DECAY_PER_SEC: float = 1.0
+const SHIELD_FAST_REGEN_RATE: float = 85.0
 const DUMMY_RESPAWN_DELAY_SEC: float = 4.0
+const LASER_HEAT_MAX: float = 100.0
+const LASER_HEAT_PER_SHOT: float = 3.2
+const LASER_COOL_RATE: float = 28.0
+const LASER_OVERHEAT_COOL_RATE: float = 34.0
+const LASER_COOL_DELAY_SEC: float = 0.22
+const LASER_OVERHEAT_PAUSE_SEC: float = 1.5
+const BASTION_LASER_HEAT_MULTIPLIER: float = 0.5
 
 static var _cached_radial_puff_tex: Texture2D = null
 static var _cached_billow_puff_tex: Texture2D = null
@@ -69,6 +83,8 @@ var fire_primary_input: bool = false
 var is_missile_mode: bool = false
 var missile_lock_target: Node3D
 var missile_lock_progress: float = 0.0
+var _lock_switch_candidate: Node3D = null
+var _lock_switch_hold_timer: float = 0.0
 var locked_target_peer_id: int = 0
 var race_countdown_locked: bool = false
 var max_missiles: int = 1
@@ -100,6 +116,10 @@ var dummy_patrol_speed: float = 0.42
 var dummy_patrol_phase: float = 0.0
 
 var _angular_velocity: Vector3 = Vector3.ZERO
+var laser_heat: float = 0.0
+var is_laser_overheated: bool = false
+var _laser_cool_delay_timer: float = 0.0
+var _laser_overheat_pause_timer: float = 0.0
 var _fire_timer: float = 0.0
 var _missile_fire_timer: float = 0.0
 var _flare_visual_timer: float = 0.0
@@ -113,6 +133,7 @@ var _prev_replicated_velocity: Vector3 = Vector3.ZERO
 var _remote_inferred_thrust: float = 0.0
 var _remote_forward_accel: float = 0.0
 var _shield_regen_timer: float = 0.0
+var _shield_fast_regen_active: bool = false
 var _collision_damage_cooldown: float = 0.0
 var _spawn_transform: Transform3D = Transform3D.IDENTITY
 var _hit_flash_tween: Tween = null
@@ -153,6 +174,7 @@ var _ribbon_mesh_inst: MeshInstance3D = null
 var _ribbon_immediate_mesh: ImmediateMesh = null
 var _ribbon_material: StandardMaterial3D = null
 var _mist_trail_particles: GPUParticles3D = null
+var _active_plasma_bolts: Array[Dictionary] = []
 
 var left_muzzle: Marker3D = null
 var right_muzzle: Marker3D = null
@@ -1033,9 +1055,22 @@ func _apply_ship_variant(index: int) -> void:
 	_attach_effect_to_mount(_right_muzzle_light, right_muzzle)
 
 
+func get_max_overloaded_shield() -> float:
+	return max_shield * (1.0 + SHIELD_OVERLOAD_BONUS_RATIO)
+
+
+func is_shield_overloaded() -> bool:
+	return current_shield > max_shield + 0.01
+
+
 func reset_stats_for_archetype() -> void:
 	current_hull = max_hull
 	current_shield = max_shield
+	laser_heat = 0.0
+	is_laser_overheated = false
+	_laser_cool_delay_timer = 0.0
+	_laser_overheat_pause_timer = 0.0
+	_shield_fast_regen_active = false
 	current_missiles = max_missiles
 	_prev_replicated_hull = current_hull
 	_prev_replicated_shield = current_shield
@@ -1339,6 +1374,9 @@ func _physics_process(delta: float) -> void:
 		_update_damage_vfx()
 		return
 
+	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
+		_step_active_plasma_bolts(delta)
+
 	if is_dead:
 		_cancel_flare_burst()
 		_stop_all_rcs_jets()
@@ -1497,7 +1535,9 @@ func _replicate_authoritative_state() -> void:
 			flares_ready,
 			flare_cooldown_remaining,
 			flares_active,
-			spawn_protection_timer
+			spawn_protection_timer,
+			laser_heat,
+			is_laser_overheated
 		)
 
 
@@ -1753,11 +1793,15 @@ func _replicate_combat_state(
 	p_flares_ready: bool,
 	p_flare_cooldown_remaining: float,
 	p_flares_active: bool,
-	p_spawn_protection_timer: float = 0.0
+	p_spawn_protection_timer: float = 0.0,
+	p_laser_heat: float = 0.0,
+	p_laser_overheated: bool = false
 ) -> void:
 	if is_multiplayer_authority():
 		return
 	is_missile_mode = p_missile_mode
+	laser_heat = clampf(p_laser_heat, 0.0, LASER_HEAT_MAX)
+	is_laser_overheated = p_laser_overheated
 	missile_lock_target = (
 		get_node_or_null(p_lock_target_path) as Node3D
 		if not p_lock_target_path.is_empty()
@@ -1792,6 +1836,19 @@ func _update_timers(delta: float) -> void:
 			slowdown_multiplier = 1.0
 	if _fire_timer > 0.0:
 		_fire_timer = maxf(0.0, _fire_timer - delta)
+	if is_laser_overheated:
+		if _laser_overheat_pause_timer > 0.0:
+			_laser_overheat_pause_timer = maxf(0.0, _laser_overheat_pause_timer - delta)
+		else:
+			laser_heat = maxf(0.0, laser_heat - LASER_OVERHEAT_COOL_RATE * delta)
+			if laser_heat <= 0.001:
+				laser_heat = 0.0
+				is_laser_overheated = false
+	elif laser_heat > 0.0:
+		if _laser_cool_delay_timer > 0.0:
+			_laser_cool_delay_timer = maxf(0.0, _laser_cool_delay_timer - delta)
+		else:
+			laser_heat = maxf(0.0, laser_heat - LASER_COOL_RATE * delta)
 	if _missile_fire_timer > 0.0:
 		_missile_fire_timer = maxf(0.0, _missile_fire_timer - delta)
 	_update_flare_burst_sequence(delta)
@@ -1806,36 +1863,73 @@ func _update_timers(delta: float) -> void:
 		if _flare_visual_timer <= 0.0 and _flare_salvos_remaining <= 0:
 			flares_active = false
 
-	if _shield_regen_timer > 0.0:
+	if current_shield > max_shield:
+		_shield_fast_regen_active = false
+		current_shield = maxf(max_shield, current_shield - SHIELD_OVERLOAD_DECAY_PER_SEC * delta)
+		health_changed.emit(current_hull, max_hull, current_shield, max_shield)
+	elif _shield_fast_regen_active:
+		current_shield = minf(max_shield, current_shield + SHIELD_FAST_REGEN_RATE * delta)
+		if current_shield >= max_shield - 0.001:
+			current_shield = max_shield
+			_shield_fast_regen_active = false
+		health_changed.emit(current_hull, max_hull, current_shield, max_shield)
+	elif _shield_regen_timer > 0.0:
 		_shield_regen_timer = maxf(0.0, _shield_regen_timer - delta)
 	elif current_shield < max_shield:
 		current_shield = minf(max_shield, current_shield + shield_regen_rate * delta)
 		health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 
+func _clear_missile_lock_state() -> void:
+	missile_lock_target = null
+	missile_lock_progress = 0.0
+	locked_target_peer_id = 0
+	_lock_switch_candidate = null
+	_lock_switch_hold_timer = 0.0
+
+
 func _update_missile_lock(delta: float) -> void:
 	if not is_missile_mode or is_dead:
-		missile_lock_target = null
-		missile_lock_progress = 0.0
-		locked_target_peer_id = 0
+		_clear_missile_lock_state()
 		return
 
-	var next_target: Node3D = _find_center_lock_target()
-	if not is_instance_valid(next_target):
-		missile_lock_target = null
+	var center_target: Node3D = _find_center_lock_target()
+	var current_still_in_inner_zone: bool = (
+		is_instance_valid(missile_lock_target)
+		and _is_valid_missile_target(missile_lock_target)
+	)
+
+	if not current_still_in_inner_zone:
+		_lock_switch_candidate = null
+		_lock_switch_hold_timer = 0.0
+		if not is_instance_valid(center_target):
+			_clear_missile_lock_state()
+			return
+		missile_lock_target = center_target
 		missile_lock_progress = 0.0
-		locked_target_peer_id = 0
-		return
-	if missile_lock_target != next_target:
-		missile_lock_target = next_target
-		missile_lock_progress = 0.0
+	else:
+		if is_instance_valid(center_target) and center_target != missile_lock_target:
+			if _lock_switch_candidate != center_target:
+				_lock_switch_candidate = center_target
+				_lock_switch_hold_timer = delta
+			else:
+				_lock_switch_hold_timer += delta
+			if _lock_switch_hold_timer >= MISSILE_TARGET_SWITCH_HOLD_SEC:
+				missile_lock_target = center_target
+				missile_lock_progress = 0.0
+				_lock_switch_candidate = null
+				_lock_switch_hold_timer = 0.0
+		else:
+			_lock_switch_candidate = null
+			_lock_switch_hold_timer = 0.0
+
 	missile_lock_progress = minf(MISSILE_LOCK_TIME, missile_lock_progress + delta)
 	if (
 		missile_lock_progress > 0.0
-		and next_target is BaseShip
-		and not (next_target as BaseShip).is_dead
+		and missile_lock_target is BaseShip
+		and not (missile_lock_target as BaseShip).is_dead
 	):
-		locked_target_peer_id = (next_target as BaseShip).owner_peer_id
+		locked_target_peer_id = (missile_lock_target as BaseShip).owner_peer_id
 	else:
 		locked_target_peer_id = 0
 
@@ -1881,6 +1975,14 @@ func _find_center_lock_target() -> Node3D:
 	return best_target
 
 
+static func get_hud_inner_zone_radius(viewport_size: Vector2) -> float:
+	return clampf(minf(viewport_size.x, viewport_size.y) * HUD_INNER_ZONE_HEIGHT_RATIO, 96.0, 320.0)
+
+
+static func get_hud_outer_zone_radius(viewport_size: Vector2) -> float:
+	return clampf(minf(viewport_size.x, viewport_size.y) * HUD_OUTER_ZONE_HEIGHT_RATIO, 200.0, 680.0)
+
+
 func _is_inside_missile_lock_box(
 	target_node: Node3D,
 	lock_camera: Camera3D
@@ -1896,14 +1998,13 @@ func _is_inside_missile_lock_box(
 	var lock_viewport: Viewport = lock_camera.get_viewport()
 	if lock_viewport == null:
 		return false
-	var screen_center: Vector2 = lock_viewport.get_visible_rect().size * 0.5
+	var vp_size: Vector2 = lock_viewport.get_visible_rect().size
+	var screen_center: Vector2 = vp_size * 0.5
+	var inner_radius: float = get_hud_inner_zone_radius(vp_size)
 	var target_screen_point: Vector2 = lock_camera.unproject_position(
 		target_node.global_position
 	)
-	return (
-		absf(target_screen_point.x - screen_center.x) <= MISSILE_LOCK_SCREEN_RADIUS
-		and absf(target_screen_point.y - screen_center.y) <= MISSILE_LOCK_SCREEN_RADIUS
-	)
+	return target_screen_point.distance_squared_to(screen_center) <= inner_radius * inner_radius
 
 
 func _get_mass_responsiveness_factor() -> float:
@@ -2083,10 +2184,21 @@ func _handle_weapons(_delta: float) -> void:
 		_missile_fire_timer = MISSILE_FIRE_COOLDOWN_SEC
 		_launch_homing_missile(missile_lock_target)
 		return
-	if _fire_timer > 0.0:
+	if is_laser_overheated or _fire_timer > 0.0:
 		return
 
 	_fire_timer = fire_cooldown
+	var heat_mult: float = (
+		BASTION_LASER_HEAT_MULTIPLIER
+		if SettingsManager.clamp_ship_index(selected_ship_index) == 2
+		else 1.0
+	)
+	laser_heat = minf(LASER_HEAT_MAX, laser_heat + LASER_HEAT_PER_SHOT * heat_mult)
+	_laser_cool_delay_timer = LASER_COOL_DELAY_SEC
+	if laser_heat >= LASER_HEAT_MAX - 0.001:
+		laser_heat = LASER_HEAT_MAX
+		is_laser_overheated = true
+		_laser_overheat_pause_timer = LASER_OVERHEAT_PAUSE_SEC
 
 	var active_variant: Node3D = _get_ship_variant(SettingsManager.get_ship_visual_variant_index(selected_ship_index))
 	var camera_mount_path: String = (
@@ -2103,70 +2215,150 @@ func _handle_weapons(_delta: float) -> void:
 	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var cam_transform: Transform3D = camera_3d.global_transform
 	var ray_origin: Vector3 = cam_transform.origin
-	var ray_dir: Vector3 = -cam_transform.basis.z
-	var ray_end: Vector3 = ray_origin + ray_dir * laser_range
+	var ray_dir: Vector3 = (-cam_transform.basis.z).normalized()
+	var max_ray_end: Vector3 = ray_origin + ray_dir * laser_range
 
-	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
-	query.collision_mask = 3
-	query.exclude = [get_rid()]
-	query.collide_with_areas = false
-	query.collide_with_bodies = true
-
-	var barrier_entry: Vector3 = Vector3.INF
-	if (
+	var static_query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, max_ray_end)
+	static_query.collision_mask = 1
+	static_query.collide_with_areas = false
+	static_query.collide_with_bodies = true
+	var static_res: Dictionary = space_state.intersect_ray(static_query)
+	var max_travel_dist: float = laser_range
+	var visual_end_point: Vector3 = max_ray_end
+	var outside_protected_hub: bool = (
 		_is_spawn_hub_protection_enabled()
 		and not SpawnHub.is_inside_spawn_hub(global_position)
-	):
-		if SpawnHub.is_inside_spawn_hub(ray_origin):
-			barrier_entry = ray_origin
-		else:
-			barrier_entry = SpawnHub.spawn_hub_entry_point(ray_origin, ray_end)
-	var result: Dictionary = space_state.intersect_ray(query)
-	var hit_point: Vector3 = ray_end
-	var hit_success: bool = false
-
-	var barrier_blocks_ray: bool = barrier_entry != Vector3.INF
-	if barrier_blocks_ray and not result.is_empty():
-		var physical_hit: Vector3 = result.position as Vector3
-		barrier_blocks_ray = (
-			ray_origin.distance_squared_to(barrier_entry)
-			<= ray_origin.distance_squared_to(physical_hit)
+	)
+	if not static_res.is_empty():
+		visual_end_point = static_res.position as Vector3
+		max_travel_dist = ray_origin.distance_to(visual_end_point)
+	if outside_protected_hub:
+		var barrier_pt: Vector3 = (
+			ray_origin
+			if SpawnHub.is_inside_spawn_hub(ray_origin)
+			else SpawnHub.spawn_hub_entry_point(ray_origin, visual_end_point)
 		)
-	if barrier_blocks_ray:
-		hit_point = barrier_entry
-	elif not result.is_empty():
-		hit_point = result.position as Vector3
-		var collider: Object = result.collider
-		if collider is BaseShip:
-			var hit_ship: BaseShip = collider as BaseShip
-			if hit_ship != self:
-				var previous_hull: float = hit_ship.current_hull
-				var previous_shield: float = hit_ship.current_shield
-				hit_ship.apply_damage(laser_damage, owner_peer_id, hit_point)
-				hit_success = (
-					hit_ship.current_hull < previous_hull
-					or hit_ship.current_shield < previous_shield
-				)
-		elif collider != null and collider.has_method("apply_damage"):
-			hit_success = true
-			collider.apply_damage(laser_damage, owner_peer_id, hit_point)
+		if barrier_pt != Vector3.INF:
+			var b_dist: float = ray_origin.distance_to(barrier_pt)
+			if b_dist <= max_travel_dist:
+				max_travel_dist = b_dist
+				visual_end_point = barrier_pt
+
+	_active_plasma_bolts.append({
+		"pos": ray_origin,
+		"dir": ray_dir,
+		"traveled": 0.0,
+		"max_dist": maxf(0.5, max_travel_dist),
+		"outside_hub": outside_protected_hub
+	})
 
 	var left_origin: Vector3 = left_muzzle.global_transform.origin if left_muzzle else global_transform.origin
 	var right_origin: Vector3 = right_muzzle.global_transform.origin if right_muzzle else global_transform.origin
 	if multiplayer.has_multiplayer_peer():
-		_spawn_tracer.rpc(left_origin, hit_point)
-		_spawn_tracer.rpc(right_origin, hit_point)
-		if hit_success:
-			if owner_peer_id == 1:
-				weapon_fired.emit(hit_point, true)
-			else:
-				_notify_hit_success.rpc_id(owner_peer_id, hit_point)
-		else:
-			weapon_fired.emit(hit_point, false)
+		_spawn_tracer.rpc(left_origin, visual_end_point)
+		_spawn_tracer.rpc(right_origin, visual_end_point)
+		weapon_fired.emit(visual_end_point, false)
 	else:
-		_spawn_tracer(left_origin, hit_point)
-		_spawn_tracer(right_origin, hit_point)
-		weapon_fired.emit(hit_point, hit_success)
+		_spawn_tracer(left_origin, visual_end_point)
+		_spawn_tracer(right_origin, visual_end_point)
+		weapon_fired.emit(visual_end_point, false)
+
+
+func _step_active_plasma_bolts(delta: float) -> void:
+	if _active_plasma_bolts.is_empty():
+		return
+	var world_3d: World3D = get_world_3d()
+	if world_3d == null:
+		_active_plasma_bolts.clear()
+		return
+	var space_state: PhysicsDirectSpaceState3D = world_3d.direct_space_state
+	var targets: Array[Node] = get_tree().get_nodes_in_group("missile_target")
+	var idx: int = _active_plasma_bolts.size() - 1
+	while idx >= 0:
+		var bolt: Dictionary = _active_plasma_bolts[idx]
+		var cur_pos: Vector3 = bolt["pos"] as Vector3
+		var dir: Vector3 = bolt["dir"] as Vector3
+		var traveled: float = float(bolt["traveled"])
+		var max_dist: float = float(bolt["max_dist"])
+		var outside_hub: bool = bool(bolt["outside_hub"])
+
+		var step_len: float = minf(maxf(laser_speed, 50.0) * delta, max_dist - traveled)
+		if step_len <= 0.001:
+			_active_plasma_bolts.remove_at(idx)
+			idx -= 1
+			continue
+
+		var next_pos: Vector3 = cur_pos + dir * step_len
+		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(cur_pos, next_pos)
+		query.collision_mask = 3
+		query.exclude = [get_rid()]
+		query.collide_with_areas = false
+		query.collide_with_bodies = true
+		var res: Dictionary = space_state.intersect_ray(query)
+
+		var hit_collider: Object = null
+		var hit_point: Vector3 = next_pos
+
+		if not res.is_empty():
+			hit_point = res.position as Vector3
+			hit_collider = res.collider
+		else:
+			var best_dist_sq: float = PLASMA_BOLT_PROXIMITY_RADIUS * PLASMA_BOLT_PROXIMITY_RADIUS
+			for cand_val: Node in targets:
+				var cand: Node3D = cand_val as Node3D
+				if cand == null or cand == self or not is_instance_valid(cand):
+					continue
+				if outside_hub and SpawnHub.is_inside_spawn_hub(cand.global_position):
+					continue
+				if cand is BaseShip:
+					var cand_ship: BaseShip = cand as BaseShip
+					if cand_ship.is_dead or cand_ship.is_spawn_protected():
+						continue
+				var closest_pt: Vector3 = Geometry3D.get_closest_point_to_segment(
+					cand.global_position,
+					cur_pos,
+					next_pos
+				)
+				var d_sq: float = closest_pt.distance_squared_to(cand.global_position)
+				if d_sq <= best_dist_sq:
+					best_dist_sq = d_sq
+					hit_point = closest_pt
+					hit_collider = cand
+
+		if hit_collider != null:
+			var hit_success: bool = false
+			if hit_collider is BaseShip:
+				var hit_ship: BaseShip = hit_collider as BaseShip
+				if hit_ship != self:
+					var prev_hull: float = hit_ship.current_hull
+					var prev_shd: float = hit_ship.current_shield
+					hit_ship.apply_damage(laser_damage, owner_peer_id, hit_point)
+					hit_success = hit_ship.current_hull < prev_hull or hit_ship.current_shield < prev_shd
+			elif hit_collider.has_method("apply_damage"):
+				hit_success = true
+				hit_collider.apply_damage(laser_damage, owner_peer_id, hit_point)
+
+			if hit_success:
+				if multiplayer.has_multiplayer_peer():
+					if owner_peer_id == 1:
+						weapon_fired.emit(hit_point, true)
+					elif owner_peer_id > 1:
+						_notify_hit_success.rpc_id(owner_peer_id, hit_point)
+				else:
+					weapon_fired.emit(hit_point, true)
+
+			_active_plasma_bolts.remove_at(idx)
+			idx -= 1
+			continue
+
+		traveled += step_len
+		if traveled >= max_dist - 0.01:
+			_active_plasma_bolts.remove_at(idx)
+		else:
+			bolt["pos"] = next_pos
+			bolt["traveled"] = traveled
+			_active_plasma_bolts[idx] = bolt
+		idx -= 1
 
 
 func set_missile_mode(enabled: bool) -> void:
@@ -2182,16 +2374,15 @@ func set_missile_mode(enabled: bool) -> void:
 		)
 	is_missile_mode = enabled
 	if not enabled:
-		missile_lock_target = null
-		missile_lock_progress = 0.0
-		locked_target_peer_id = 0
+		_clear_missile_lock_state()
 
 
 func break_lock_on_target(target_node: Node3D) -> void:
+	if _lock_switch_candidate == target_node:
+		_lock_switch_candidate = null
+		_lock_switch_hold_timer = 0.0
 	if missile_lock_target == target_node:
-		missile_lock_target = null
-		missile_lock_progress = 0.0
-		locked_target_peer_id = 0
+		_clear_missile_lock_state()
 
 
 func is_flare_decoy_active() -> bool:
@@ -2544,11 +2735,17 @@ func apply_replicated_state(
 			cockpit_camera_3d.current = false
 			chase_camera_3d.current = false
 		var took_hull_dmg: bool = p_hull < _prev_replicated_hull - 0.01
-		var took_shield_dmg: bool = p_shield < _prev_replicated_shield - 0.01
+		var shield_drop: float = _prev_replicated_shield - p_shield
+		var is_overload_decay: bool = (
+			_prev_replicated_shield > max_shield
+			and p_shield >= max_shield - 0.01
+			and shield_drop < 0.25
+		)
+		var took_shield_dmg: bool = shield_drop > 0.01 and not is_overload_decay
 		_prev_replicated_hull = p_hull
 		_prev_replicated_shield = p_shield
 		var clamped_hull: float = clampf(p_hull, 0.0, max_hull)
-		var clamped_shield: float = clampf(p_shield, 0.0, max_shield)
+		var clamped_shield: float = clampf(p_shield, 0.0, get_max_overloaded_shield())
 		if not is_equal_approx(current_hull, clamped_hull) or not is_equal_approx(current_shield, clamped_shield):
 			current_hull = clamped_hull
 			current_shield = clamped_shield
@@ -2575,25 +2772,26 @@ func _spawn_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
 	var beam_dir: Vector3 = (end_pos - start_pos) / total_distance
 	var safe_up: Vector3 = Vector3.RIGHT if absf(beam_dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
 
-	# 1. Thicker instant ionized wake line
+	# 1. Short crisp muzzle discharge streak (plasma bolt travels at laser_speed)
+	var muzzle_streak_len: float = minf(12.0, total_distance)
 	var wake_inst: MeshInstance3D = MeshInstance3D.new()
 	var wake_cylinder: CylinderMesh = CylinderMesh.new()
-	wake_cylinder.top_radius = 0.075
-	wake_cylinder.bottom_radius = 0.075
-	wake_cylinder.height = total_distance
+	wake_cylinder.top_radius = 0.065
+	wake_cylinder.bottom_radius = 0.035
+	wake_cylinder.height = muzzle_streak_len
 
 	var wake_mat: StandardMaterial3D = StandardMaterial3D.new()
 	wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	wake_mat.albedo_color = Color(0.28, 0.92, 1.0, 0.68)
+	wake_mat.albedo_color = Color(0.28, 0.92, 1.0, 0.62)
 	wake_mat.emission_enabled = true
 	wake_mat.emission = Color(0.14, 0.85, 1.0, 1.0)
-	wake_mat.emission_energy_multiplier = 4.8
+	wake_mat.emission_energy_multiplier = 4.6
 	wake_inst.material_override = wake_mat
 	wake_inst.mesh = wake_cylinder
 
 	scene_root.add_child(wake_inst)
-	wake_inst.global_position = (start_pos + end_pos) * 0.5
+	wake_inst.global_position = start_pos + beam_dir * (muzzle_streak_len * 0.5)
 	wake_inst.look_at(end_pos, safe_up)
 	wake_inst.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 
@@ -2679,6 +2877,7 @@ func apply_damage(amount: float, attacker_peer_id: int = 0, hit_pos: Vector3 = V
 		return
 
 	_shield_regen_timer = shield_regen_delay
+	_shield_fast_regen_active = false
 	var remaining_damage: float = amount
 	var had_shield: bool = current_shield > 0.0
 
@@ -2743,12 +2942,18 @@ func apply_damage(amount: float, attacker_peer_id: int = 0, hit_pos: Vector3 = V
 			_respawn_authoritative.call_deferred(attacker_peer_id)
 
 
-func recharge_shield(amount: float) -> void:
-	if amount <= 0.0 or is_dead:
+func recharge_shield(_amount: float = 0.0) -> void:
+	if is_dead:
 		return
 	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
 		return
-	current_shield = clampf(current_shield + amount, 0.0, max_shield)
+	if current_shield < max_shield - 0.05:
+		_shield_regen_timer = 0.0
+		_shield_fast_regen_active = true
+	else:
+		_shield_fast_regen_active = false
+		_shield_regen_timer = 0.0
+		current_shield = get_max_overloaded_shield()
 	_emit_health_changed_and_sync()
 
 
@@ -2790,7 +2995,7 @@ func _sync_gate_health(hull: float, shield: float) -> void:
 	):
 		return
 	current_hull = clampf(hull, 0.0, max_hull)
-	current_shield = clampf(shield, 0.0, max_shield)
+	current_shield = clampf(shield, 0.0, get_max_overloaded_shield())
 	health_changed.emit(current_hull, max_hull, current_shield, max_shield)
 
 
@@ -3518,8 +3723,13 @@ func _sync_respawn_state(
 	slowdown_multiplier = 1.0
 	_flare_visual_timer = 0.0
 	_fire_timer = 0.0
+	laser_heat = 0.0
+	is_laser_overheated = false
+	_laser_cool_delay_timer = 0.0
+	_laser_overheat_pause_timer = 0.0
 	_missile_fire_timer = 0.0
 	_shield_regen_timer = 0.0
+	_shield_fast_regen_active = false
 	_collision_damage_cooldown = 0.0
 	_angular_velocity = Vector3.ZERO
 	throttle_input = 0.0
@@ -3756,7 +3966,12 @@ func _complete_authoritative_respawn() -> void:
 	missile_lock_target = null
 	missile_lock_progress = 0.0
 	_shield_regen_timer = 0.0
+	_shield_fast_regen_active = false
 	_fire_timer = 0.0
+	laser_heat = 0.0
+	is_laser_overheated = false
+	_laser_cool_delay_timer = 0.0
+	_laser_overheat_pause_timer = 0.0
 	_missile_fire_timer = 0.0
 	_collision_damage_cooldown = 0.0
 	_angular_velocity = Vector3.ZERO

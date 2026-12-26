@@ -61,6 +61,8 @@ var _side_marker_scale_factor: float = 1.0
 
 
 func _ready() -> void:
+	if not Engine.is_editor_hint():
+		add_to_group("fpv_gate")
 	body_entered.connect(_on_body_entered)
 	area_entered.connect(_on_area_entered)
 	_apply_gate_size()
@@ -371,6 +373,7 @@ func _try_pass_through(ship: BaseShip, is_plane_crossing: bool = false) -> void:
 	_flash_inner_ring()
 	print("[FPVGate] pass-through: ", GateType.keys()[gate_type], " gate, ship=", ship.name)
 
+	var shield_was_full: bool = ship.current_shield >= ship.max_shield - 0.05
 	if multiplayer.has_multiplayer_peer():
 		if multiplayer.is_server():
 			_apply_gate_effect(ship)
@@ -382,7 +385,7 @@ func _try_pass_through(ship: BaseShip, is_plane_crossing: bool = false) -> void:
 		gate_type != GateType.PATH
 		or SettingsManager.selected_game_mode != SettingsManager.GameMode.RACE
 	):
-		_show_gate_feedback(ship)
+		_show_gate_feedback(ship, shield_was_full)
 
 
 func _flash_inner_ring() -> void:
@@ -407,7 +410,7 @@ func _flash_inner_ring() -> void:
 	_gate_effect_tween.finished.connect(_update_gate_color)
 
 
-func _show_gate_feedback(ship: BaseShip) -> void:
+func _show_gate_feedback(ship: BaseShip, shield_was_full: bool = false) -> void:
 	var hud: FlightHUD = get_tree().current_scene.get_node_or_null("FlightHUD") as FlightHUD
 	if hud == null:
 		hud = get_tree().current_scene.find_child("FlightHUD", true, false) as FlightHUD
@@ -418,7 +421,10 @@ func _show_gate_feedback(ship: BaseShip) -> void:
 		GateType.HEALTH:
 			hud.show_gate_feedback("HULL REPAIRED +40", Color(1.0, 0.25, 0.25))
 		GateType.SHIELD:
-			hud.show_gate_feedback("SHIELD RECHARGED +50", Color(0.25, 0.55, 1.0))
+			if shield_was_full:
+				hud.show_gate_feedback("SHIELD OVERLOAD +25%", Color(0.42, 0.98, 1.0))
+			else:
+				hud.show_gate_feedback("SHIELD RAPID REGEN", Color(0.25, 0.68, 1.0))
 		GateType.FLARES:
 			hud.show_gate_feedback("FLARES RECHARGED", Color(0.2, 1.0, 0.35))
 		GateType.MISSILE:

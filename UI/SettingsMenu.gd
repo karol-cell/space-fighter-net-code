@@ -8,7 +8,7 @@ extends Control
 
 signal closed
 
-enum SettingsTab { CONTROLS, GRAPHICS, KEYBINDS }
+enum SettingsTab { CONTROLS, GRAPHICS, HUD, KEYBINDS }
 
 enum GraphicsSetting {
 	WINDOW_MODE,
@@ -28,6 +28,7 @@ enum GraphicsSetting {
 const TAB_TITLES: Array[String] = [
 	"CONTROLS & AXES",
 	"DISPLAY & GRAPHICS",
+	"HUD",
 	"KEYBINDS"
 ]
 const GRAPHICS_WINDOW_MODE_LABELS: Array[String] = ["WINDOWED", "FULLSCREEN", "BORDERLESS"]
@@ -89,7 +90,9 @@ var _tab_buttons: Array[Button] = []
 var _tab_containers: Array[VBoxContainer] = []
 var _tab_controls: VBoxContainer = null
 var _tab_graphics: VBoxContainer = null
+var _tab_hud: VBoxContainer = null
 var _tab_keybinds: VBoxContainer = null
+var _hud_checkboxes: Dictionary = {}
 
 var _sld_mouse_sens_h: HSlider = null
 var _lbl_mouse_sens_h: Label = null
@@ -250,11 +253,13 @@ func _build_tabbed_layout() -> void:
 
 	_tab_controls = _make_tab_vbox("ControlsTab")
 	_tab_graphics = _make_tab_vbox("DisplayGraphicsTab")
+	_tab_hud = _make_tab_vbox("HudSettingsTab")
 	_tab_keybinds = _make_tab_vbox("KeybindsTab")
 	settings_content.add_child(_tab_controls)
 	settings_content.add_child(_tab_graphics)
+	settings_content.add_child(_tab_hud)
 	settings_content.add_child(_tab_keybinds)
-	_tab_containers = [_tab_controls, _tab_graphics, _tab_keybinds]
+	_tab_containers = [_tab_controls, _tab_graphics, _tab_hud, _tab_keybinds]
 
 	for node: Node in existing_children:
 		if node == display_heading or node == base_fov_row or node == shake_scale_row:
@@ -265,6 +270,7 @@ func _build_tabbed_layout() -> void:
 
 	_build_mouse_axis_sliders()
 	_build_display_and_graphics_tab(display_heading, base_fov_row, shake_scale_row)
+	_build_hud_tab()
 	_build_keybind_controls()
 
 	_graphics_status_label = Label.new()
@@ -744,6 +750,116 @@ func _update_graphics_controls_ui() -> void:
 		_graphics_counter_toggle.text = "ON" if SettingsManager.show_fps_counter else "OFF"
 
 
+func _build_hud_tab() -> void:
+	_tab_hud.add_child(_make_section_heading("FLIGHT HUD CUSTOMIZATION"))
+	var hud_hint: Label = Label.new()
+	hud_hint.text = "Toggle individual FlightHUD layers and combat avionics markers in real time."
+	hud_hint.add_theme_font_size_override("font_size", 12)
+	hud_hint.add_theme_color_override("font_color", Color(0.58, 0.76, 0.88))
+	_tab_hud.add_child(hud_hint)
+
+	var quick_row: HBoxContainer = HBoxContainer.new()
+	quick_row.add_theme_constant_override("separation", 10)
+	_tab_hud.add_child(quick_row)
+
+	var btn_all_on: Button = Button.new()
+	btn_all_on.text = "ENABLE ALL HUD"
+	btn_all_on.custom_minimum_size = Vector2(175.0, 34.0)
+	btn_all_on.pressed.connect(func() -> void: _set_all_hud_options(true))
+	quick_row.add_child(btn_all_on)
+
+	var btn_minimal: Button = Button.new()
+	btn_minimal.text = "MINIMAL (RETICLE ONLY)"
+	btn_minimal.custom_minimum_size = Vector2(205.0, 34.0)
+	btn_minimal.pressed.connect(_apply_minimal_hud_preset)
+	quick_row.add_child(btn_minimal)
+
+	var btn_all_off: Button = Button.new()
+	btn_all_off.text = "HIDE ENTIRE HUD"
+	btn_all_off.custom_minimum_size = Vector2(175.0, 34.0)
+	btn_all_off.pressed.connect(func() -> void: _set_all_hud_options(false))
+	quick_row.add_child(btn_all_off)
+
+	_add_hud_toggle_row("hud_enabled", "Master HUD Visibility (Show FlightHUD)")
+	_tab_hud.add_child(HSeparator.new())
+	_tab_hud.add_child(_make_section_heading("RETICLE & ZONES"))
+	_add_hud_toggle_row("hud_show_crosshair", "Center Boresight Crosshair")
+	_add_hud_toggle_row("hud_show_outer_zone", "Outer Tracking Zone Ring")
+	_add_hud_toggle_row("hud_show_inner_zone", "Inner Engagement & Lock Ring")
+	_add_hud_toggle_row("hud_show_shield_hull_arcs", "Curved Shield & Hull Arc Gauges")
+	_add_hud_toggle_row("hud_show_weapon_symbol", "Active Weapon Icon (Laser / Missile)")
+
+	_tab_hud.add_child(HSeparator.new())
+	_tab_hud.add_child(_make_section_heading("TARGETING, LEAD & GATES"))
+	_add_hud_toggle_row("hud_show_target_markers", "Enemy & Dummy Target Brackets")
+	_add_hud_toggle_row("hud_show_lead_pip", "Ballistic Cannon Lead Pip (War Thunder style)")
+	_add_hud_toggle_row("hud_show_player_names", "Online Steam Pilot Nicknames Above Targets")
+	_add_hud_toggle_row("hud_show_gate_symbols", "Power-Up Gate Symbols (Shield / Hull / Missile / Flares)")
+	_add_hud_toggle_row("hud_show_waypoints", "Race Waypoint Diamond & Edge Direction Arrow")
+	_add_hud_toggle_row("hud_show_hitmarker", "Weapon Hitmarker Flash")
+
+	_tab_hud.add_child(HSeparator.new())
+	_tab_hud.add_child(_make_section_heading("TELEMETRY, ALERTS & OVERLAYS"))
+	_add_hud_toggle_row("hud_show_telemetry_corners", "Corner Telemetry Panels (Speed / Boost / Ammo / Flares)")
+	_add_hud_toggle_row("hud_show_match_header", "Top Match Timer & Mode Header")
+	_add_hud_toggle_row("hud_show_scoreboard", "Scoreboard / K-D Readout")
+	_add_hud_toggle_row("hud_show_warnings", "Combat Alerts (Lock / Incoming Missile / Spawn Protection)")
+	_add_hud_toggle_row("hud_show_damage_vignette", "Screen-Edge Red Damage Vignette")
+	_add_hud_toggle_row("show_fps_counter", "Top-Right FPS Counter")
+
+
+func _add_hud_toggle_row(prop_name: String, label_text: String) -> void:
+	var chk: CheckBox = CheckBox.new()
+	chk.text = label_text
+	chk.button_pressed = bool(SettingsManager.get(prop_name))
+	chk.toggled.connect(func(enabled: bool) -> void:
+		SettingsManager.set(prop_name, enabled)
+		SettingsManager.save_settings()
+	)
+	_tab_hud.add_child(chk)
+	_hud_checkboxes[prop_name] = chk
+
+
+func _set_all_hud_options(enabled: bool) -> void:
+	for prop_key: Variant in _hud_checkboxes.keys():
+		var prop_str: String = str(prop_key)
+		if prop_str == "show_fps_counter":
+			continue
+		SettingsManager.set(prop_str, enabled)
+	SettingsManager.save_settings()
+	_update_hud_checkboxes_ui()
+
+
+func _apply_minimal_hud_preset() -> void:
+	SettingsManager.hud_enabled = true
+	SettingsManager.hud_show_crosshair = true
+	SettingsManager.hud_show_outer_zone = false
+	SettingsManager.hud_show_inner_zone = true
+	SettingsManager.hud_show_shield_hull_arcs = true
+	SettingsManager.hud_show_weapon_symbol = true
+	SettingsManager.hud_show_target_markers = true
+	SettingsManager.hud_show_lead_pip = true
+	SettingsManager.hud_show_player_names = false
+	SettingsManager.hud_show_gate_symbols = true
+	SettingsManager.hud_show_telemetry_corners = false
+	SettingsManager.hud_show_match_header = false
+	SettingsManager.hud_show_scoreboard = false
+	SettingsManager.hud_show_warnings = true
+	SettingsManager.hud_show_hitmarker = true
+	SettingsManager.hud_show_damage_vignette = true
+	SettingsManager.hud_show_waypoints = true
+	SettingsManager.save_settings()
+	_update_hud_checkboxes_ui()
+
+
+func _update_hud_checkboxes_ui() -> void:
+	for prop_key: Variant in _hud_checkboxes.keys():
+		var prop_str: String = str(prop_key)
+		var chk: CheckBox = _hud_checkboxes[prop_key] as CheckBox
+		if is_instance_valid(chk):
+			chk.set_pressed_no_signal(bool(SettingsManager.get(prop_str)))
+
+
 func _build_keybind_controls() -> void:
 	_tab_keybinds.add_child(_make_section_heading("KEYBINDS & CONTROLLER MAPPING"))
 
@@ -1006,6 +1122,7 @@ func _update_ui_from_settings() -> void:
 	lbl_shake_scale.text = "%.1fx" % SettingsManager.camera_shake_scale
 	_update_binding_buttons()
 	_update_graphics_controls_ui()
+	_update_hud_checkboxes_ui()
 	_configure_menu_focus()
 
 

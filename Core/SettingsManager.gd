@@ -153,6 +153,25 @@ var resolution: Vector2i = DEFAULT_RESOLUTION
 var fps_limit: int = DEFAULT_FPS_LIMIT
 var show_fps_counter: bool = DEFAULT_SHOW_FPS_COUNTER
 
+# --- HUD Customization Settings (persisted in [hud] section) ---
+var hud_enabled: bool = true
+var hud_show_crosshair: bool = true
+var hud_show_outer_zone: bool = true
+var hud_show_inner_zone: bool = true
+var hud_show_shield_hull_arcs: bool = true
+var hud_show_weapon_symbol: bool = true
+var hud_show_target_markers: bool = true
+var hud_show_lead_pip: bool = true
+var hud_show_player_names: bool = true
+var hud_show_gate_symbols: bool = true
+var hud_show_telemetry_corners: bool = true
+var hud_show_match_header: bool = true
+var hud_show_scoreboard: bool = true
+var hud_show_warnings: bool = true
+var hud_show_hitmarker: bool = true
+var hud_show_damage_vignette: bool = true
+var hud_show_waypoints: bool = true
+
 var quality_preset: int = QUALITY_PRESET_MEDIUM
 var render_scale_index: int = 3
 var shadows_quality: int = SHADOWS_LOW
@@ -397,6 +416,26 @@ func apply_session_config_dict(cfg: Dictionary, persist_to_disk: bool = false) -
 		save_settings()
 
 
+func reset_hud_defaults() -> void:
+	hud_enabled = true
+	hud_show_crosshair = true
+	hud_show_outer_zone = true
+	hud_show_inner_zone = true
+	hud_show_shield_hull_arcs = true
+	hud_show_weapon_symbol = true
+	hud_show_target_markers = true
+	hud_show_lead_pip = true
+	hud_show_player_names = true
+	hud_show_gate_symbols = true
+	hud_show_telemetry_corners = true
+	hud_show_match_header = true
+	hud_show_scoreboard = true
+	hud_show_warnings = true
+	hud_show_hitmarker = true
+	hud_show_damage_vignette = true
+	hud_show_waypoints = true
+
+
 func reset_session_defaults() -> void:
 	dm_time_limit_sec = 600
 	dm_kill_limit = 10
@@ -550,6 +589,7 @@ func reset_to_defaults() -> void:
 	show_fps_counter = DEFAULT_SHOW_FPS_COUNTER
 	_apply_preset_fields_internal(_get_platform_default_quality_preset())
 	selected_game_mode = GameMode.RACE
+	reset_hud_defaults()
 	reset_session_defaults()
 	selected_ship_index = 0
 	_reset_flight_bindings_to_defaults()
@@ -605,6 +645,26 @@ func load_settings() -> void:
 		"show_fps_counter",
 		DEFAULT_SHOW_FPS_COUNTER
 	)
+
+	reset_hud_defaults()
+	if config.has_section("hud"):
+		hud_enabled = _read_bool(config, "hud", "hud_enabled", true)
+		hud_show_crosshair = _read_bool(config, "hud", "hud_show_crosshair", true)
+		hud_show_outer_zone = _read_bool(config, "hud", "hud_show_outer_zone", true)
+		hud_show_inner_zone = _read_bool(config, "hud", "hud_show_inner_zone", true)
+		hud_show_shield_hull_arcs = _read_bool(config, "hud", "hud_show_shield_hull_arcs", true)
+		hud_show_weapon_symbol = _read_bool(config, "hud", "hud_show_weapon_symbol", true)
+		hud_show_target_markers = _read_bool(config, "hud", "hud_show_target_markers", true)
+		hud_show_lead_pip = _read_bool(config, "hud", "hud_show_lead_pip", true)
+		hud_show_player_names = _read_bool(config, "hud", "hud_show_player_names", true)
+		hud_show_gate_symbols = _read_bool(config, "hud", "hud_show_gate_symbols", true)
+		hud_show_telemetry_corners = _read_bool(config, "hud", "hud_show_telemetry_corners", true)
+		hud_show_match_header = _read_bool(config, "hud", "hud_show_match_header", true)
+		hud_show_scoreboard = _read_bool(config, "hud", "hud_show_scoreboard", true)
+		hud_show_warnings = _read_bool(config, "hud", "hud_show_warnings", true)
+		hud_show_hitmarker = _read_bool(config, "hud", "hud_show_hitmarker", true)
+		hud_show_damage_vignette = _read_bool(config, "hud", "hud_show_damage_vignette", true)
+		hud_show_waypoints = _read_bool(config, "hud", "hud_show_waypoints", true)
 
 	var default_preset: int = _get_platform_default_quality_preset()
 	_apply_preset_fields_internal(default_preset)
@@ -1401,6 +1461,24 @@ func save_settings() -> void:
 	config.set_value("display", "resolution", resolution)
 	config.set_value("display", "fps_limit", fps_limit)
 	config.set_value("display", "show_fps_counter", show_fps_counter)
+
+	config.set_value("hud", "hud_enabled", hud_enabled)
+	config.set_value("hud", "hud_show_crosshair", hud_show_crosshair)
+	config.set_value("hud", "hud_show_outer_zone", hud_show_outer_zone)
+	config.set_value("hud", "hud_show_inner_zone", hud_show_inner_zone)
+	config.set_value("hud", "hud_show_shield_hull_arcs", hud_show_shield_hull_arcs)
+	config.set_value("hud", "hud_show_weapon_symbol", hud_show_weapon_symbol)
+	config.set_value("hud", "hud_show_target_markers", hud_show_target_markers)
+	config.set_value("hud", "hud_show_lead_pip", hud_show_lead_pip)
+	config.set_value("hud", "hud_show_player_names", hud_show_player_names)
+	config.set_value("hud", "hud_show_gate_symbols", hud_show_gate_symbols)
+	config.set_value("hud", "hud_show_telemetry_corners", hud_show_telemetry_corners)
+	config.set_value("hud", "hud_show_match_header", hud_show_match_header)
+	config.set_value("hud", "hud_show_scoreboard", hud_show_scoreboard)
+	config.set_value("hud", "hud_show_warnings", hud_show_warnings)
+	config.set_value("hud", "hud_show_hitmarker", hud_show_hitmarker)
+	config.set_value("hud", "hud_show_damage_vignette", hud_show_damage_vignette)
+	config.set_value("hud", "hud_show_waypoints", hud_show_waypoints)
 
 	config.set_value("graphics", "quality_preset", quality_preset)
 	config.set_value("graphics", "render_scale_index", render_scale_index)
