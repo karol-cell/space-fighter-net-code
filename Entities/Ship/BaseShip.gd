@@ -160,6 +160,8 @@ var selected_ship_index: int = -1
 var _applied_variant_index: int = -1
 var _has_logged_remote_ship_vis: bool = false
 var _dummy_respawn_timer: float = 0.0
+var _dummy_lock_hold_timer: float = 0.0
+var _dummy_lock_cooldown_timer: float = 0.0
 var _hull_wake_attractor: GPUParticlesAttractorSphere3D = null
 var _hull_particle_collider: GPUParticlesCollisionSphere3D = null
 var _thruster_wash_attractor: GPUParticlesAttractorSphere3D = null
@@ -1435,6 +1437,7 @@ func _physics_process(delta: float) -> void:
 
 func _process_practice_dummy(delta: float) -> void:
 	if is_dead:
+		_clear_missile_lock_state()
 		if SettingsManager.test_dummy_auto_respawn:
 			_dummy_respawn_timer -= delta
 			if _dummy_respawn_timer <= 0.0:
@@ -1472,9 +1475,70 @@ func _process_practice_dummy(delta: float) -> void:
 		velocity = Vector3.ZERO
 		throttle_input = 0.0
 
+	_update_practice_dummy_rwr_simulation(delta)
 	_update_weapon_lights(delta)
 	_update_engine_vfx(delta)
 	_update_damage_vfx()
+
+
+func _update_practice_dummy_rwr_simulation(delta: float) -> void:
+	if (
+		SettingsManager.selected_game_mode != SettingsManager.GameMode.TEST_ENVIRONMENT
+		or not SettingsManager.test_lock_turret_enabled
+	):
+		_clear_missile_lock_state()
+		return
+
+	if _dummy_lock_cooldown_timer > 0.0:
+		_dummy_lock_cooldown_timer = maxf(0.0, _dummy_lock_cooldown_timer - delta)
+		_clear_missile_lock_state()
+		return
+
+	var player_ship: BaseShip = null
+	for node_val: Node in get_tree().get_nodes_in_group("base_ship"):
+		if node_val is BaseShip:
+			var cand: BaseShip = node_val as BaseShip
+			if cand != self and not cand.is_practice_dummy and not cand.is_dead:
+				player_ship = cand
+				break
+
+	if (
+		player_ship == null
+		or player_ship.flares_active
+		or player_ship.is_spawn_protected()
+		or SpawnHub.is_inside_spawn_hub(player_ship.global_position)
+	):
+		_clear_missile_lock_state()
+		return
+
+	var engage_range: float = 320.0
+	var my_dist_sq: float = global_position.distance_squared_to(player_ship.global_position)
+	if my_dist_sq > engage_range * engage_range:
+		_clear_missile_lock_state()
+		return
+
+	# Tylko najblizszy manekin w skrzydle aktywnie namierza gracza, aby nie nakladac 3 sygnalow naraz
+	for other_val: Node in get_tree().get_nodes_in_group("base_ship"):
+		if other_val is BaseShip:
+			var other: BaseShip = other_val as BaseShip
+			if other != self and other.is_practice_dummy and not other.is_dead and other._dummy_lock_cooldown_timer <= 0.0:
+				if other.global_position.distance_squared_to(player_ship.global_position) < my_dist_sq - 0.5:
+					_clear_missile_lock_state()
+					return
+
+	if missile_lock_target != player_ship:
+		missile_lock_target = player_ship
+		missile_lock_progress = 0.0
+		_dummy_lock_hold_timer = 2.6
+
+	locked_target_peer_id = player_ship.owner_peer_id
+	if missile_lock_progress < MISSILE_LOCK_TIME:
+		missile_lock_progress = minf(MISSILE_LOCK_TIME, missile_lock_progress + delta)
+	else:
+		_dummy_lock_hold_timer -= delta
+		if _dummy_lock_hold_timer <= 0.0:
+			_clear_missile_lock_state()
+			_dummy_lock_cooldown_timer = 3.5
 
 
 func _update_spawn_protection_visual() -> void:
@@ -2383,6 +2447,8 @@ func break_lock_on_target(target_node: Node3D) -> void:
 		_lock_switch_hold_timer = 0.0
 	if missile_lock_target == target_node:
 		_clear_missile_lock_state()
+		if is_practice_dummy:
+			_dummy_lock_cooldown_timer = 4.0
 
 
 func is_flare_decoy_active() -> bool:

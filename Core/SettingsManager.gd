@@ -102,7 +102,8 @@ const REBINDABLE_ACTIONS: Array[String] = [
 	"ship_yaw_left",
 	"ship_yaw_right",
 	"ship_toggle_camera",
-	"ship_toggle_mouse_flight"
+	"ship_toggle_mouse_flight",
+	"ship_toggle_targeting"
 ]
 const ACTION_DISPLAY_NAMES: Dictionary = {
 	"ship_fire": "Fire primary weapon",
@@ -122,7 +123,8 @@ const ACTION_DISPLAY_NAMES: Dictionary = {
 	"ship_yaw_left": "Yaw left",
 	"ship_yaw_right": "Yaw right",
 	"ship_toggle_camera": "Toggle camera",
-	"ship_toggle_mouse_flight": "Toggle mouse flight"
+	"ship_toggle_mouse_flight": "Toggle mouse flight",
+	"ship_toggle_targeting": "Toggle HUD target tracking"
 }
 
 var SHIP_ARCHETYPE_COUNT: int:
@@ -1153,6 +1155,8 @@ func _make_default_binding(
 				return _make_joypad_motion(JOY_AXIS_LEFT_X, 1.0)
 			"ship_toggle_camera":
 				return _make_joypad_button(JOY_BUTTON_Y)
+			"ship_toggle_targeting":
+				return _make_joypad_button(JOY_BUTTON_X)
 		return null
 
 	match action_name:
@@ -1192,6 +1196,8 @@ func _make_default_binding(
 			return _make_key(KEY_V)
 		"ship_toggle_mouse_flight":
 			return _make_key(KEY_M)
+		"ship_toggle_targeting":
+			return _make_key(KEY_T)
 	return null
 
 

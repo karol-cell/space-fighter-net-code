@@ -66,6 +66,7 @@ var _dual_overlay_canvas: _DualHudCanvas = null
 # Multi-target tracking, War Thunder lead & Power-Up Gate symbols state
 var _tracked_hud_targets: Array[Dictionary] = []
 var _tracked_hud_gates: Array[Dictionary] = []
+var _active_hud_threats: Array[Dictionary] = []
 var _prev_target_positions: Dictionary = {}
 var _smoothed_target_velocities: Dictionary = {}
 
@@ -134,6 +135,8 @@ class _DualHudCanvas extends Control:
 		if SettingsManager.hud_show_gate_symbols:
 			_draw_powerup_gate_symbols()
 		_draw_combat_targets_and_lead(vp_size, center)
+		if SettingsManager.hud_show_warnings:
+			_draw_directional_threat_indicators(vp_size, center)
 
 	func _draw_arc_poly(
 		center_pt: Vector2,
@@ -339,6 +342,81 @@ class _DualHudCanvas extends Control:
 						11,
 						Color(0.85, 0.92, 1.0, 0.75)
 					)
+
+	func _draw_directional_threat_indicators(vp_size: Vector2, center: Vector2) -> void:
+		if hud._active_hud_threats.is_empty():
+			return
+		var inner_r: float = BaseShip.get_hud_inner_zone_radius(vp_size)
+		var rwr_r: float = inner_r + 24.0
+		var now_sec: float = float(Time.get_ticks_msec()) * 0.001
+		var font: Font = ThemeDB.fallback_font
+
+		for threat: Dictionary in hud._active_hud_threats:
+			var state: int = int(threat["state"])
+			var dir_2d: Vector2 = threat["dir_2d"] as Vector2
+			var on_screen: bool = bool(threat["on_screen"])
+			var scr_pos: Vector2 = threat["screen_pos"] as Vector2
+			var dist_m: float = float(threat["distance"])
+			var angle_rad: float = dir_2d.angle()
+			var n_dir: Vector2 = Vector2(cos(angle_rad), sin(angle_rad))
+			var t_dir: Vector2 = Vector2(-n_dir.y, n_dir.x)
+			var anchor: Vector2 = center + n_dir * rwr_r
+
+			if state == 1:
+				# STAN 1: TRACKING / NAMIERZANIE W TOKU — zolty przerywany luk + otwarty szewron '>'
+				var trk_pulse: float = 0.45 + 0.55 * absf(sin(now_sec * 7.5))
+				var trk_col: Color = Color(1.0, 0.82, 0.18, trk_pulse)
+				var deg_c: float = rad_to_deg(angle_rad)
+				_draw_arc_poly(center, rwr_r, deg_c - 13.0, deg_c - 3.5, trk_col, 2.2, 10)
+				_draw_arc_poly(center, rwr_r, deg_c + 3.5, deg_c + 13.0, trk_col, 2.2, 10)
+				var tip1: Vector2 = anchor + n_dir * 9.0
+				draw_line(anchor - t_dir * 7.0, tip1, trk_col, 2.1, true)
+				draw_line(anchor + t_dir * 7.0, tip1, trk_col, 2.1, true)
+				if on_screen:
+					_draw_arc_poly(scr_pos, 22.0, 0.0, 360.0, Color(1.0, 0.82, 0.18, trk_pulse * 0.65), 1.6, 24)
+			elif state == 2:
+				# STAN 2: PELNY LOCK — pomaranczowy pelny luk + podwojny trojkat z wykrzyknikiem '!'
+				var lck_pulse: float = 0.72 + 0.28 * absf(sin(now_sec * 13.0))
+				var lck_col: Color = Color(1.0, 0.46, 0.10, lck_pulse)
+				var deg_l: float = rad_to_deg(angle_rad)
+				_draw_arc_poly(center, rwr_r, deg_l - 15.0, deg_l + 15.0, lck_col, 3.0, 16)
+				var tri_l: PackedVector2Array = PackedVector2Array([
+					anchor + n_dir * 12.0,
+					anchor - n_dir * 2.0 + t_dir * 8.0,
+					anchor - n_dir * 2.0 - t_dir * 8.0
+				])
+				draw_colored_polygon(tri_l, lck_col)
+				draw_line(anchor + n_dir * 13.0 - t_dir * 9.0, anchor + n_dir * 17.5, lck_col, 1.8, true)
+				draw_line(anchor + n_dir * 13.0 + t_dir * 9.0, anchor + n_dir * 17.5, lck_col, 1.8, true)
+				if on_screen:
+					_draw_diamond(scr_pos, 23.0, lck_col, 2.2)
+			else:
+				# STAN 3: LECACA RAKIETA — szybki czerwony grot + symbol rakiety + dystans (lub pozycja 3D)
+				var msl_pulse: float = 0.50 + 0.50 * absf(sin(now_sec * 24.0))
+				var msl_col: Color = Color(1.0, 0.14, 0.12, msl_pulse)
+				var deg_m: float = rad_to_deg(angle_rad)
+				_draw_arc_poly(center, rwr_r, deg_m - 17.0, deg_m + 17.0, msl_col, 3.8, 18)
+				var spear: PackedVector2Array = PackedVector2Array([
+					anchor + n_dir * 17.0,
+					anchor + n_dir * 2.0 + t_dir * 10.0,
+					anchor + n_dir * 5.5,
+					anchor + n_dir * 2.0 - t_dir * 10.0
+				])
+				draw_colored_polygon(spear, msl_col)
+				draw_circle(anchor + n_dir * 9.0, 2.2, Color(1.0, 0.95, 0.88, msl_pulse))
+				if font != null:
+					draw_string(
+						font,
+						anchor + n_dir * 26.0 + Vector2(-36.0, 4.0),
+						"MSL %dm" % roundi(dist_m),
+						HORIZONTAL_ALIGNMENT_CENTER,
+						72.0,
+						11,
+						Color(1.0, 0.32, 0.26, 0.96)
+					)
+				if on_screen:
+					_draw_diamond(scr_pos, 14.0, msl_col, 2.4)
+					_draw_diamond(scr_pos, 20.0, Color(1.0, 0.25, 0.18, msl_pulse * 0.65), 1.5)
 
 	func _draw_fpp_hud_geometry(vp_size: Vector2, center: Vector2) -> void:
 		var ship: BaseShip = hud.target_ship
@@ -1481,6 +1559,113 @@ func _update_powerup_gate_symbols() -> void:
 		})
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible or get_tree().paused or not is_instance_valid(target_ship):
+		return
+	if event.is_action_pressed("ship_toggle_targeting") and not event.is_echo():
+		var next_state: bool = not SettingsManager.hud_show_target_markers
+		SettingsManager.hud_show_target_markers = next_state
+		SettingsManager.hud_show_lead_pip = next_state
+		SettingsManager.save_settings()
+		show_gate_feedback(
+			"HUD TARGETING: ON" if next_state else "HUD TARGETING: OFF",
+			Color(0.24, 0.92, 1.0) if next_state else Color(1.0, 0.58, 0.22)
+		)
+		get_viewport().set_input_as_handled()
+
+
+func _project_threat_direction(world_pos: Vector3, cam: Camera3D, vp_size: Vector2) -> Dictionary:
+	var center: Vector2 = vp_size * 0.5
+	var offset_world: Vector3 = world_pos - cam.global_position
+	var dist_m: float = offset_world.length()
+	var cam_local: Vector3 = cam.global_transform.basis.inverse() * offset_world
+	var dir_2d: Vector2 = Vector2(cam_local.x, -cam_local.y)
+	if dir_2d.length_squared() < 0.0001:
+		dir_2d = Vector2.UP if cam_local.z < 0.0 else Vector2.DOWN
+	else:
+		dir_2d = dir_2d.normalized()
+
+	var behind: bool = cam.is_position_behind(world_pos)
+	var scr_pt: Vector2 = center
+	var on_scr: bool = false
+	if not behind:
+		scr_pt = cam.unproject_position(world_pos)
+		on_scr = Rect2(Vector2(20.0, 20.0), vp_size - Vector2(40.0, 40.0)).has_point(scr_pt)
+		var scr_vec: Vector2 = scr_pt - center
+		if scr_vec.length_squared() > 4.0:
+			dir_2d = scr_vec.normalized()
+	return {
+		"dir_2d": dir_2d,
+		"on_screen": on_scr,
+		"screen_pos": scr_pt,
+		"distance": dist_m
+	}
+
+
+func _collect_directional_threats() -> int:
+	_active_hud_threats.clear()
+	if not is_instance_valid(target_ship) or target_ship.is_dead:
+		return 0
+	var cam: Camera3D = target_ship.camera_3d
+	var vp: Viewport = get_viewport()
+	if cam == null or vp == null:
+		return 0
+	var vp_size: Vector2 = vp.get_visible_rect().size
+	var highest_state: int = 0
+
+	# 1 & 2. Wrogie statki oraz wiezyczki treningowe (stan 1: namierzanie <100%, stan 2: pelny lock 100%)
+	for src_val: Node in get_tree().get_nodes_in_group("missile_lock_source"):
+		if src_val == target_ship or not is_instance_valid(src_val):
+			continue
+		if src_val is BaseShip:
+			var enemy: BaseShip = src_val as BaseShip
+			if enemy.is_dead:
+				continue
+			var targets_me: bool = (
+				(target_ship.owner_peer_id > 0 and enemy.owner_peer_id != target_ship.owner_peer_id and enemy.locked_target_peer_id == target_ship.owner_peer_id)
+				or enemy.missile_lock_target == target_ship
+			)
+			if targets_me and enemy.missile_lock_progress > 0.01:
+				var st: int = 2 if enemy.missile_lock_progress >= BaseShip.MISSILE_LOCK_TIME - 0.01 else 1
+				var proj: Dictionary = _project_threat_direction(enemy.global_position, cam, vp_size)
+				proj["state"] = st
+				_active_hud_threats.append(proj)
+				highest_state = maxi(highest_state, st)
+		elif src_val is TargetDummy:
+			var dummy: TargetDummy = src_val as TargetDummy
+			var dummy_locks_me: bool = (
+				dummy.missile_lock_target == target_ship
+				or (dummy.missile_lock_target == null and dummy.simulates_lock and (dummy.is_targeting_lock_on or dummy.missile_lock_progress > 0.01))
+			)
+			if dummy_locks_me and (dummy.is_targeting_lock_on or dummy.missile_lock_progress > 0.01):
+				var d_st: int = 2 if (dummy.is_targeting_lock_on or dummy.missile_lock_progress >= TargetDummy.BEACON_LOCK_TIME - 0.01) else 1
+				var d_proj: Dictionary = _project_threat_direction(dummy.global_position, cam, vp_size)
+				d_proj["state"] = d_st
+				_active_hud_threats.append(d_proj)
+				highest_state = maxi(highest_state, d_st)
+
+	# 3. Odpalone rakiety lecace w nas (stan 3: INCOMING MISSILE)
+	for msl_val: Node in get_tree().get_nodes_in_group("homing_missile"):
+		if msl_val is HomingMissile:
+			var hm: HomingMissile = msl_val as HomingMissile
+			if not is_instance_valid(hm):
+				continue
+			var aimed_at_me: bool = (
+				(target_ship.owner_peer_id > 0 and hm.shooter_peer_id != target_ship.owner_peer_id and hm.target_peer_id == target_ship.owner_peer_id)
+				or hm.get("target_node") == target_ship
+				or hm.get("_target") == target_ship
+				or hm.get("target") == target_ship
+				or (not multiplayer.has_multiplayer_peer() and hm.shooter_peer_id == 0)
+			)
+			if aimed_at_me:
+				var m_proj: Dictionary = _project_threat_direction(hm.global_position, cam, vp_size)
+				m_proj["state"] = 3
+				_active_hud_threats.append(m_proj)
+				highest_state = 3
+
+	return highest_state
+
+
 func _update_two_zone_targets(delta: float) -> void:
 	_tracked_hud_targets.clear()
 	if not SettingsManager.hud_enabled:
@@ -1674,7 +1859,7 @@ func _update_dual_hud_telemetry(delta: float) -> void:
 		var wpn_line: String = (
 			"MODE: HOMING MISSILE [%s]" % lock_state_txt
 			if target_ship.is_missile_mode
-			else "MODE: CANNONS (LEAD PIP)"
+			else ("MODE: CANNONS (LEAD PIP)" if SettingsManager.hud_show_target_markers else "MODE: CANNONS [TGT OFF]")
 		)
 		_fpp_br_weapons.text = "%s
 MSL [%d/%d]  |  %s" % [
@@ -1754,20 +1939,31 @@ func _update_combat_hud() -> void:
 
 	var allow_alerts: bool = SettingsManager.hud_enabled and SettingsManager.hud_show_warnings
 	if not allow_alerts:
+		_active_hud_threats.clear()
 		_missile_lock_warning.visible = false
 		_incoming_missile_warning.visible = false
 		if is_instance_valid(_spawn_protection_warning):
 			_spawn_protection_warning.visible = false
 		return
 
-	var is_being_locked: bool = _is_target_locked()
-	var incoming_missile: bool = _has_incoming_missile()
+	var threat_level: int = _collect_directional_threats()
 	var pulse: float = 0.58 + 0.42 * absf(sin(Time.get_ticks_msec() * 0.012))
-	_missile_lock_warning.visible = is_being_locked
-	_missile_lock_warning.modulate.a = pulse
-	_incoming_missile_warning.visible = incoming_missile
+	if threat_level == 1:
+		_missile_lock_warning.text = "◇ RWR: TRACKING DETECTED"
+		_missile_lock_warning.add_theme_color_override("font_color", Color(1.0, 0.84, 0.20))
+		_missile_lock_warning.visible = true
+		_missile_lock_warning.modulate.a = pulse
+	elif threat_level >= 2:
+		_missile_lock_warning.text = "▲ WARNING: MISSILE LOCKED ▲"
+		_missile_lock_warning.add_theme_color_override("font_color", Color(1.0, 0.46, 0.10))
+		_missile_lock_warning.visible = threat_level == 2
+		_missile_lock_warning.modulate.a = 0.72 + 0.28 * absf(sin(Time.get_ticks_msec() * 0.020))
+	else:
+		_missile_lock_warning.visible = false
+
+	_incoming_missile_warning.visible = threat_level == 3
 	_incoming_missile_warning.modulate.a = 0.45 + 0.55 * absf(
-		sin(Time.get_ticks_msec() * 0.025)
+		sin(Time.get_ticks_msec() * 0.028)
 	)
 	if is_instance_valid(_spawn_protection_warning):
 		var sp_rem: float = target_ship.spawn_protection_timer
