@@ -108,6 +108,10 @@ func _apply_settings() -> void:
 	_camera_shake_scale = SettingsManager.camera_shake_scale
 	if space_dust_particles != null:
 		space_dust_particles.amount_ratio = SettingsManager.get_particle_budget_multiplier()
+		if not SettingsManager.cockpit_space_dust_enabled:
+			space_dust_particles.emitting = false
+	if speed_streak_particles != null and not SettingsManager.cockpit_space_dust_enabled:
+		speed_streak_particles.emitting = false
 
 
 func _setup_space_dust() -> void:
@@ -495,6 +499,12 @@ func _dispatch_control_input(
 
 
 func _update_speed_particles(cam: Camera3D, current_speed: float) -> void:
+	if not SettingsManager.cockpit_space_dust_enabled:
+		if space_dust_particles:
+			space_dust_particles.emitting = false
+		if speed_streak_particles:
+			speed_streak_particles.emitting = false
+		return
 	var alive: bool = not target_ship.is_dead
 	var flight_dir: Vector3 = -cam.global_transform.basis.z
 	if current_speed > 1.0:

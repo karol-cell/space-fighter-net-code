@@ -190,6 +190,8 @@ var glow_quality: int = GLOW_LOW
 var aa_mode: int = AA_FXAA
 var sky_quality: int = SKY_MEDIUM
 var particles_quality: int = PARTICLES_MEDIUM
+var rcs_thrusters_enabled: bool = true
+var cockpit_space_dust_enabled: bool = true
 
 var selected_game_mode: GameMode = GameMode.RACE
 
@@ -597,6 +599,8 @@ func reset_to_defaults() -> void:
 	fps_limit = DEFAULT_FPS_LIMIT
 	show_fps_counter = DEFAULT_SHOW_FPS_COUNTER
 	_apply_preset_fields_internal(_get_platform_default_quality_preset())
+	rcs_thrusters_enabled = true
+	cockpit_space_dust_enabled = true
 	selected_game_mode = GameMode.RACE
 	reset_hud_defaults()
 	reset_session_defaults()
@@ -689,6 +693,8 @@ func load_settings() -> void:
 		aa_mode = _read_int(config, "graphics", "aa_mode", aa_mode, AA_OFF, AA_MSAA_4X)
 		sky_quality = _read_int(config, "graphics", "sky_quality", sky_quality, SKY_LOW, SKY_HIGH)
 		particles_quality = _read_int(config, "graphics", "particles_quality", particles_quality, PARTICLES_LOW, PARTICLES_HIGH)
+		rcs_thrusters_enabled = _read_bool(config, "graphics", "rcs_thrusters_enabled", true)
+		cockpit_space_dust_enabled = _read_bool(config, "graphics", "cockpit_space_dust_enabled", true)
 		quality_preset = detect_matching_quality_preset({
 			"render_scale_index": render_scale_index,
 			"shadows_quality": shadows_quality,
@@ -1508,6 +1514,8 @@ func save_settings() -> void:
 	config.set_value("graphics", "aa_mode", aa_mode)
 	config.set_value("graphics", "sky_quality", sky_quality)
 	config.set_value("graphics", "particles_quality", particles_quality)
+	config.set_value("graphics", "rcs_thrusters_enabled", rcs_thrusters_enabled)
+	config.set_value("graphics", "cockpit_space_dust_enabled", cockpit_space_dust_enabled)
 
 	config.set_value("ship", "selected_ship_index", clamp_ship_index(selected_ship_index))
 	config.set_value("session", "dm_time_limit_sec", dm_time_limit_sec)

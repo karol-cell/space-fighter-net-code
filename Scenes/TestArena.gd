@@ -1726,8 +1726,20 @@ func _set_current_race_target() -> void:
 			)
 			_local_route_index = _local_route.size()
 		else:
+			var is_tt_mode: bool = (active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL)
+			var next_gate: FPVGate = _local_route[_local_route_index + 1] if (is_tt_mode and (_local_route_index + 1) < _local_route.size()) else null
 			for checkpoint: FPVGate in checkpoint_gates:
-				if is_instance_valid(checkpoint):
+				if not is_instance_valid(checkpoint):
+					continue
+				if is_tt_mode:
+					if checkpoint == target_gate:
+						checkpoint.set_checkpoint_preview_state(FPVGate.CheckpointPreviewState.CURRENT_YELLOW)
+					elif next_gate != null and checkpoint == next_gate:
+						checkpoint.set_checkpoint_preview_state(FPVGate.CheckpointPreviewState.NEXT_WHITE)
+					else:
+						checkpoint.set_checkpoint_preview_state(FPVGate.CheckpointPreviewState.INACTIVE)
+				else:
+					checkpoint.set_checkpoint_preview_state(FPVGate.CheckpointPreviewState.NONE)
 					checkpoint.set_gate_active(checkpoint == target_gate)
 			if is_instance_valid(local_ship):
 				local_ship.set_race_respawn_destination(target_gate, spawn_transforms)
@@ -1740,7 +1752,11 @@ func _set_current_race_target() -> void:
 
 	for checkpoint: FPVGate in checkpoint_gates:
 		if is_instance_valid(checkpoint):
-			checkpoint.set_gate_active(false)
+			if active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL:
+				checkpoint.set_checkpoint_preview_state(FPVGate.CheckpointPreviewState.INACTIVE)
+			else:
+				checkpoint.set_checkpoint_preview_state(FPVGate.CheckpointPreviewState.NONE)
+				checkpoint.set_gate_active(false)
 	if is_instance_valid(local_ship):
 		local_ship.set_race_respawn_destination(null, spawn_transforms)
 	_brighten_spawn_sphere()
@@ -1868,6 +1884,9 @@ func _on_gate_passed(ship: BaseShip, gate: FPVGate) -> void:
 			Color(1.0, 0.82, 0.15)
 		)
 	if active_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL and _local_route_index >= _local_route.size():
+		for cp_done: FPVGate in checkpoint_gates:
+			if is_instance_valid(cp_done):
+				cp_done.set_checkpoint_preview_state(FPVGate.CheckpointPreviewState.INACTIVE)
 		_finish_solo_time_trial()
 		return
 	_set_current_race_target()
@@ -2546,6 +2565,7 @@ func _is_solo_singleplayer_mode() -> bool:
 
 func _build_solo_time_trial_course() -> void:
 	var plan: Dictionary = TimeTrialCourseGenerator.generate_course_plan(ArenaGenerator.DM_BOUNDARY_SHELL_RADIUS, SettingsManager.solo_time_trial_checkpoints, match_seed, Vector3.ZERO, _arena_generator._moon_positions, _arena_generator._moon_radii)
+	match_seed = int(plan.get("seed", match_seed))
 	var root_c: Node3D = Node3D.new()
 	root_c.name = "TimeTrialCourse"
 	_generated_arena.add_child(root_c)
@@ -2568,6 +2588,8 @@ func _build_solo_time_trial_course() -> void:
 		gate.gate_size = FPVGate.GateSize.CHECKPOINT if is_last else FPVGate.GateSize.LARGE
 		root_c.add_child(gate)
 		gate.global_transform = Transform3D(Basis.looking_at(gf, Vector3.FORWARD if absf(gf.dot(Vector3.UP)) > 0.98 else Vector3.UP), gp)
+		var init_state: FPVGate.CheckpointPreviewState = FPVGate.CheckpointPreviewState.CURRENT_YELLOW if i == 0 else (FPVGate.CheckpointPreviewState.NEXT_WHITE if i == 1 else FPVGate.CheckpointPreviewState.INACTIVE)
+		gate.set_checkpoint_preview_state(init_state)
 		checkpoint_gates.append(gate)
 	var fp: Vector3 = checkpoint_gates[0].global_position if not checkpoint_gates.is_empty() else Vector3(0.0, 20.0, -140.0)
 	var ff: Vector3 = (-checkpoint_gates[0].global_transform.basis.z).normalized() if not checkpoint_gates.is_empty() else Vector3.FORWARD
@@ -2583,11 +2605,17 @@ func _finish_solo_time_trial() -> void:
 		return
 	_local_player_finished = true
 	_match_completed = true
-	var ms: int = maxi(1, Time.get_ticks_msec() - _race_start_msec)
-	if SettingsManager.solo_time_trial_best_ms <= 0 or ms < SettingsManager.solo_time_trial_best_ms:
-		SettingsManager.solo_time_trial_best_ms = ms
+	var elapsed_ms: int = maxi(1, Time.get_ticks_msec() - _race_start_msec)
+	var is_record: bool = SettingsManager.solo_time_trial_best_ms <= 0 or elapsed_ms < SettingsManager.solo_time_trial_best_ms
+	if is_record:
+		SettingsManager.solo_time_trial_best_ms = elapsed_ms
 		SettingsManager.save_settings()
-	_show_solo_end_screen("TIME TRIAL COMPLETE", "TIME: %s  •  BEST: %s" % [_format_race_time(float(ms) / 1000.0), _format_race_time(float(SettingsManager.solo_time_trial_best_ms) / 1000.0)])
+	var time_str: String = _format_race_time(float(elapsed_ms) / 1000.0)
+	if is_record:
+		time_str += "  (NEW RECORD!)"
+	var summary_lines: String = "SEED: %d\nTIME: %s" % [match_seed, time_str]
+	_show_solo_end_screen("TIME TRIAL COMPLETE", summary_lines)
+
 
 func _spawn_solo_duel_ai_bot() -> void:
 	if is_instance_valid(_ai_duel_rig):
@@ -2650,35 +2678,72 @@ func _show_solo_end_screen(hdr: String, sub: String) -> void:
 	if _race_standings_layer != null:
 		_race_standings_layer.queue_free()
 	_race_standings_layer = CanvasLayer.new()
+	_race_standings_layer.name = "SoloEndScreenOverlay"
 	_race_standings_layer.layer = 115
 	add_child(_race_standings_layer)
+
+	var backdrop: ColorRect = ColorRect.new()
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.color = Color(0.006, 0.014, 0.036, 0.82)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_race_standings_layer.add_child(backdrop)
+
 	var cc: CenterContainer = CenterContainer.new()
 	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_race_standings_layer.add_child(cc)
+
 	var p: PanelContainer = PanelContainer.new()
-	p.custom_minimum_size = Vector2(480.0, 220.0)
+	p.custom_minimum_size = Vector2(520.0, 260.0)
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color(0.022, 0.055, 0.108, 0.98)
+	sb.border_color = Color(0.18, 0.86, 1.0, 0.94)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.set_content_margin_all(26.0)
+	p.add_theme_stylebox_override("panel", sb)
 	cc.add_child(p)
+
 	var vb: VBoxContainer = VBoxContainer.new()
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.add_theme_constant_override("separation", 14)
 	p.add_child(vb)
-	for txt: String in [hdr, sub]:
-		var l: Label = Label.new()
-		l.text = txt
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		vb.add_child(l)
+
+	var hdr_lbl: Label = Label.new()
+	hdr_lbl.text = hdr
+	hdr_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hdr_lbl.add_theme_font_size_override("font_size", 26)
+	hdr_lbl.add_theme_color_override("font_color", Color(0.28, 0.94, 1.0))
+	vb.add_child(hdr_lbl)
+
+	for line_txt: String in sub.split("\n", false):
+		var info_lbl: Label = Label.new()
+		info_lbl.text = line_txt
+		info_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		info_lbl.add_theme_font_size_override("font_size", 19)
+		var is_seed_line: bool = line_txt.begins_with("SEED:")
+		info_lbl.add_theme_color_override(
+			"font_color",
+			Color(0.76, 0.90, 1.0) if is_seed_line else Color(1.0, 0.84, 0.24)
+		)
+		vb.add_child(info_lbl)
+
 	var hb: HBoxContainer = HBoxContainer.new()
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	hb.add_theme_constant_override("separation", 12)
+	hb.add_theme_constant_override("separation", 14)
 	vb.add_child(hb)
+
 	var b1: Button = Button.new()
 	b1.text = "PLAY AGAIN"
-	b1.custom_minimum_size = Vector2(180.0, 42.0)
+	b1.custom_minimum_size = Vector2(190.0, 44.0)
 	b1.pressed.connect(func() -> void: get_tree().reload_current_scene())
 	hb.add_child(b1)
+
 	var b2: Button = Button.new()
 	b2.text = "SINGLE PLAYER MENU"
-	b2.custom_minimum_size = Vector2(200.0, 42.0)
-	b2.pressed.connect(func() -> void: SettingsManager.reopen_single_player_menu = true; _return_to_main_menu())
+	b2.custom_minimum_size = Vector2(210.0, 44.0)
+	b2.pressed.connect(func() -> void:
+		SettingsManager.reopen_single_player_menu = true
+		_return_to_main_menu()
+	)
 	hb.add_child(b2)
 	b1.grab_focus()

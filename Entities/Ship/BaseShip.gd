@@ -395,6 +395,8 @@ func _is_ultra_unified_trail_enabled() -> bool:
 
 
 func _on_ship_graphics_settings_changed() -> void:
+	if not SettingsManager.rcs_thrusters_enabled:
+		_stop_all_rcs_jets()
 	_configure_engine_smoke_draw_passes()
 	_refresh_interactive_field_states()
 
@@ -548,6 +550,9 @@ func _stop_all_rcs_jets() -> void:
 
 func _update_rcs_thrusters(delta: float, is_remote_replica: bool) -> void:
 	if _rcs_jets.is_empty():
+		return
+	if not SettingsManager.rcs_thrusters_enabled:
+		_stop_all_rcs_jets()
 		return
 	if is_dead or is_practice_dummy or (visual_model and not visual_model.visible):
 		_stop_all_rcs_jets()

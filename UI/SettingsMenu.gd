@@ -116,6 +116,8 @@ var _graphics_value_labels: Dictionary = {}
 var _graphics_status_label: Label = null
 var _btn_apply_graphics: Button = null
 var _graphics_counter_toggle: CheckButton = null
+var _rcs_thrusters_toggle: CheckButton = null
+var _space_dust_toggle: CheckButton = null
 
 var _previous_focus_owner: Control = null
 var _binding_buttons: Array[Button] = []
@@ -430,6 +432,16 @@ func _build_display_and_graphics_tab(
 	_add_graphics_selector_row("Anti-Aliasing", GraphicsSetting.ANTI_ALIASING)
 	_add_graphics_selector_row("Skybox & Nebula", GraphicsSetting.SKYBOX)
 	_add_graphics_selector_row("Particles & Smoke", GraphicsSetting.PARTICLES)
+	_rcs_thrusters_toggle = _add_graphics_instant_toggle("Rotation Air Jets (RCS Thrusters)", SettingsManager.rcs_thrusters_enabled, func(on: bool) -> void:
+		SettingsManager.rcs_thrusters_enabled = on
+		_rcs_thrusters_toggle.text = "ON" if on else "OFF"
+		SettingsManager.save_settings()
+	)
+	_space_dust_toggle = _add_graphics_instant_toggle("Cockpit Air Dust & Speed Streaks", SettingsManager.cockpit_space_dust_enabled, func(on: bool) -> void:
+		SettingsManager.cockpit_space_dust_enabled = on
+		_space_dust_toggle.text = "ON" if on else "OFF"
+		SettingsManager.save_settings()
+	)
 
 
 func _make_section_heading(title_text: String) -> Label:
@@ -438,6 +450,22 @@ func _make_section_heading(title_text: String) -> Label:
 	heading.add_theme_color_override("font_color", COLOR_SECTION_HEADER)
 	heading.add_theme_font_size_override("font_size", 18)
 	return heading
+
+
+func _add_graphics_instant_toggle(title_text: String, initial_on: bool, cb: Callable) -> CheckButton:
+	var row: HBoxContainer = HBoxContainer.new()
+	_tab_graphics.add_child(row)
+	var lbl: Label = Label.new()
+	lbl.text = title_text
+	lbl.custom_minimum_size = Vector2(235.0, 0.0)
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(lbl)
+	var btn: CheckButton = CheckButton.new()
+	btn.set_pressed_no_signal(initial_on)
+	btn.text = "ON" if initial_on else "OFF"
+	btn.toggled.connect(cb)
+	row.add_child(btn)
+	return btn
 
 
 func _add_graphics_selector_row(
@@ -748,6 +776,12 @@ func _update_graphics_controls_ui() -> void:
 	if is_instance_valid(_graphics_counter_toggle):
 		_graphics_counter_toggle.set_pressed_no_signal(SettingsManager.show_fps_counter)
 		_graphics_counter_toggle.text = "ON" if SettingsManager.show_fps_counter else "OFF"
+	if is_instance_valid(_rcs_thrusters_toggle):
+		_rcs_thrusters_toggle.set_pressed_no_signal(SettingsManager.rcs_thrusters_enabled)
+		_rcs_thrusters_toggle.text = "ON" if SettingsManager.rcs_thrusters_enabled else "OFF"
+	if is_instance_valid(_space_dust_toggle):
+		_space_dust_toggle.set_pressed_no_signal(SettingsManager.cockpit_space_dust_enabled)
+		_space_dust_toggle.text = "ON" if SettingsManager.cockpit_space_dust_enabled else "OFF"
 
 
 func _build_hud_tab() -> void:

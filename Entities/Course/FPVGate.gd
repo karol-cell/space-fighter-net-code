@@ -6,6 +6,10 @@ signal gate_passed(ship: BaseShip, gate: FPVGate)
 
 enum GateType { PATH, SHIELD, HEALTH, CUSTOM, FLARES, MISSILE }
 enum GateSize { MEDIUM, LARGE, CHECKPOINT }
+enum CheckpointPreviewState { NONE, INACTIVE, CURRENT_YELLOW, NEXT_WHITE }
+
+const TT_CURRENT_YELLOW_COLOR: Color = Color(1.0, 0.82, 0.15, 1.0)
+const TT_NEXT_WHITE_COLOR: Color = Color(1.0, 1.0, 1.0, 1.0)
 
 const GATE_SCALE_FACTORS: Array[float] = [1.25, 1.85, 2.65]
 const BASE_MODEL_SCALE: float = 10.0
@@ -58,6 +62,7 @@ var _plane_prev_z: Dictionary[int, float] = {}
 var _gate_effect_tween: Tween = null
 var _side_marker_materials: Array[StandardMaterial3D] = []
 var _side_marker_scale_factor: float = 1.0
+var _checkpoint_preview_state: CheckpointPreviewState = CheckpointPreviewState.NONE
 
 
 func _ready() -> void:
@@ -179,6 +184,9 @@ func _is_powerup_gate() -> bool:
 
 func set_gate_active(active: bool) -> void:
 	is_gate_active = active
+	if _checkpoint_preview_state != CheckpointPreviewState.NONE:
+		_apply_checkpoint_preview_visuals()
+		return
 	var beacon_color: Color = _get_gate_function_color()
 	for beacon_material: StandardMaterial3D in _side_marker_materials:
 		beacon_material.albedo_color = beacon_color if active else beacon_color.darkened(0.78)
@@ -274,6 +282,9 @@ func _physics_process(delta: float) -> void:
 
 func _update_gate_color() -> void:
 	if not is_node_ready():
+		return
+	if _checkpoint_preview_state != CheckpointPreviewState.NONE:
+		_apply_checkpoint_preview_visuals()
 		return
 	var neon_ring: MeshInstance3D = get_node_or_null("InnerNeonRing") as MeshInstance3D
 	if neon_ring == null:
@@ -460,3 +471,60 @@ func _apply_gate_effect(ship: BaseShip) -> void:
 		GateType.MISSILE:
 			ship.recharge_missiles()
 			start_powerup_cooldown()
+
+
+
+
+func set_checkpoint_preview_state(state: CheckpointPreviewState) -> void:
+	_checkpoint_preview_state = state
+	if _gate_effect_tween != null and _gate_effect_tween.is_valid():
+		_gate_effect_tween.kill()
+	if state == CheckpointPreviewState.NONE:
+		_update_gate_color()
+		return
+	is_gate_active = (state == CheckpointPreviewState.CURRENT_YELLOW)
+	_apply_checkpoint_preview_visuals()
+
+
+func _apply_checkpoint_preview_visuals() -> void:
+	if not is_node_ready() or _checkpoint_preview_state == CheckpointPreviewState.NONE:
+		return
+	var neon_ring: MeshInstance3D = get_node_or_null("InnerNeonRing") as MeshInstance3D
+	if neon_ring == null:
+		return
+	var portal_material: ShaderMaterial = neon_ring.material_override as ShaderMaterial
+	if portal_material == null:
+		var portal_shader: Shader = Shader.new()
+		portal_shader.code = INNER_PORTAL_SHADER
+		portal_material = ShaderMaterial.new()
+		portal_material.shader = portal_shader
+		neon_ring.material_override = portal_material
+
+	match _checkpoint_preview_state:
+		CheckpointPreviewState.CURRENT_YELLOW:
+			for beacon_mat: StandardMaterial3D in _side_marker_materials:
+				beacon_mat.albedo_color = TT_CURRENT_YELLOW_COLOR
+				beacon_mat.emission_enabled = true
+				beacon_mat.emission = TT_CURRENT_YELLOW_COLOR
+				beacon_mat.emission_energy_multiplier = 4.5
+			neon_ring.visible = true
+			portal_material.set_shader_parameter("gate_color", TT_CURRENT_YELLOW_COLOR)
+			portal_material.set_shader_parameter("glow_strength", 4.0)
+		CheckpointPreviewState.NEXT_WHITE:
+			for beacon_mat: StandardMaterial3D in _side_marker_materials:
+				beacon_mat.albedo_color = TT_NEXT_WHITE_COLOR
+				beacon_mat.emission_enabled = true
+				beacon_mat.emission = TT_NEXT_WHITE_COLOR
+				beacon_mat.emission_energy_multiplier = 4.5
+			neon_ring.visible = true
+			portal_material.set_shader_parameter("gate_color", TT_NEXT_WHITE_COLOR)
+			portal_material.set_shader_parameter("glow_strength", 4.0)
+		_:
+			var inactive_col: Color = TT_CURRENT_YELLOW_COLOR.darkened(0.78)
+			for beacon_mat: StandardMaterial3D in _side_marker_materials:
+				beacon_mat.albedo_color = inactive_col
+				beacon_mat.emission_enabled = true
+				beacon_mat.emission = TT_CURRENT_YELLOW_COLOR
+				beacon_mat.emission_energy_multiplier = 0.12
+			neon_ring.visible = false
+			portal_material.set_shader_parameter("glow_strength", 0.0)

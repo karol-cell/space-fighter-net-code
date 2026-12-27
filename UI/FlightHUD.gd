@@ -1237,26 +1237,26 @@ func _create_combat_hud() -> void:
 
 	_missile_lock_warning = _create_alert_label(
 		"MissileLockWarning",
-		"WARNING: MISSILE LOCK",
-		74.0,
+		"MISSILE LOCKED",
+		72.0,
 		Color(1.0, 0.68, 0.12)
 	)
 	_incoming_missile_warning = _create_alert_label(
 		"IncomingMissileWarning",
-		"INCOMING MISSILE — DEPLOY FLARES",
-		106.0,
+		"INCOMING MISSILE",
+		96.0,
 		Color(1.0, 0.12, 0.08)
 	)
 	_spawn_protection_warning = _create_alert_label(
 		"SpawnProtectionWarning",
 		"SPAWN PROTECTION",
-		138.0,
+		120.0,
 		Color(0.28, 0.96, 1.0)
 	)
 	_respawn_countdown_label = _create_alert_label(
 		"RespawnCountdown",
 		"RESPAWNING IN 3.0s...",
-		170.0,
+		144.0,
 		Color(1.0, 0.76, 0.24)
 	)
 	_race_countdown_label = _create_alert_label(
@@ -1398,8 +1398,9 @@ func _create_alert_label(
 	alert.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	alert.add_theme_color_override("font_color", alert_color)
 	alert.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0.02))
-	alert.add_theme_constant_override("outline_size", 5)
-	alert.add_theme_font_size_override("font_size", 20)
+	var is_countdown: bool = (node_name == "RaceStartCountdown")
+	alert.add_theme_constant_override("outline_size", 5 if is_countdown else 4)
+	alert.add_theme_font_size_override("font_size", 22 if is_countdown else 15)
 	alert.visible = false
 	add_child(alert)
 	return alert
@@ -1948,12 +1949,12 @@ func _update_combat_hud() -> void:
 	var threat_level: int = _collect_directional_threats()
 	var pulse: float = 0.58 + 0.42 * absf(sin(Time.get_ticks_msec() * 0.012))
 	if threat_level == 1:
-		_missile_lock_warning.text = "◇ RWR: TRACKING DETECTED"
+		_missile_lock_warning.text = "TRACKING"
 		_missile_lock_warning.add_theme_color_override("font_color", Color(1.0, 0.84, 0.20))
 		_missile_lock_warning.visible = true
 		_missile_lock_warning.modulate.a = pulse
 	elif threat_level >= 2:
-		_missile_lock_warning.text = "▲ WARNING: MISSILE LOCKED ▲"
+		_missile_lock_warning.text = "MISSILE LOCKED"
 		_missile_lock_warning.add_theme_color_override("font_color", Color(1.0, 0.46, 0.10))
 		_missile_lock_warning.visible = threat_level == 2
 		_missile_lock_warning.modulate.a = 0.72 + 0.28 * absf(sin(Time.get_ticks_msec() * 0.020))
@@ -2044,55 +2045,53 @@ func _update_waypoint_tracker(delta: float) -> void:
 	var active_camera: Camera3D = get_viewport().get_camera_3d()
 	if active_camera == null:
 		return
+	var is_tt_hud: bool = (SettingsManager.selected_game_mode == SettingsManager.GameMode.SOLO_TIME_TRIAL)
+	var tt_wp_col: Color = Color(1.0, 0.82, 0.20, 0.96) if is_tt_hud else Color(1.0, 0.82, 0.20, 0.96)
+	_waypoint_diamond.default_color = tt_wp_col
+	_waypoint_arrow.color = tt_wp_col
 	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
-	var target_offset: Vector3 = _race_target_position - target_ship.global_position
-	var target_distance: float = target_offset.length()
-	var projected_screen_point: Vector2 = active_camera.unproject_position(_race_target_position)
-	var view_bounds: Rect2 = Rect2(
-		Vector2(24.0, 24.0),
-		viewport_size - Vector2(48.0, 48.0)
-	)
-	var target_is_visible: bool = (
-		not active_camera.is_position_behind(_race_target_position)
-		and view_bounds.has_point(projected_screen_point)
-	)
+	var center: Vector2 = viewport_size * 0.5
+	var outer_r: float = BaseShip.get_hud_outer_zone_radius(viewport_size)
+	var target_distance: float = target_ship.global_position.distance_to(_race_target_position)
+	var is_behind: bool = active_camera.is_position_behind(_race_target_position)
+	var projected_screen_point: Vector2 = center if is_behind else active_camera.unproject_position(_race_target_position)
+	var screen_vec: Vector2 = projected_screen_point - center
+	var inside_outer_ring: bool = (not is_behind) and (screen_vec.length_squared() <= outer_r * outer_r)
 
-	_waypoint_diamond.visible = target_is_visible
-	_waypoint_info_label.visible = target_is_visible
-	_waypoint_progress_label.visible = target_is_visible
-	_waypoint_arrow.visible = not target_is_visible
-	if target_is_visible:
+	_waypoint_diamond.visible = inside_outer_ring
+	_waypoint_progress_label.visible = inside_outer_ring
+	_waypoint_arrow.visible = not inside_outer_ring
+	_waypoint_info_label.visible = true
+
+	if inside_outer_ring:
 		_waypoint_diamond.position = projected_screen_point
-		_waypoint_info_label.position = projected_screen_point + Vector2(26.0, -28.0)
+		_waypoint_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_waypoint_info_label.custom_minimum_size = Vector2.ZERO
+		_waypoint_info_label.position = projected_screen_point + Vector2(24.0, -26.0)
 		_waypoint_info_label.text = "%0.0f m" % target_distance
-		_waypoint_progress_label.position = projected_screen_point + Vector2(26.0, -7.0)
+		_waypoint_progress_label.position = projected_screen_point + Vector2(24.0, -6.0)
 		_waypoint_progress_label.text = _race_target_progress
 	else:
-		var camera_direction: Vector3 = (
-			active_camera.global_transform.basis.inverse() * target_offset
-		)
-		var screen_direction: Vector2 = Vector2(camera_direction.x, -camera_direction.y)
-		if screen_direction.length_squared() < 0.0001:
-			screen_direction = Vector2.DOWN
-		screen_direction = screen_direction.normalized()
-		var border_center: Vector2 = viewport_size * 0.5
-		var horizontal_limit: float = maxf(1.0, border_center.x - 34.0)
-		var vertical_limit: float = maxf(1.0, border_center.y - 34.0)
-		var horizontal_scale: float = (
-			horizontal_limit / absf(screen_direction.x)
-			if absf(screen_direction.x) > 0.0001
-			else INF
-		)
-		var vertical_scale: float = (
-			vertical_limit / absf(screen_direction.y)
-			if absf(screen_direction.y) > 0.0001
-			else INF
-		)
-		_waypoint_arrow.position = border_center + screen_direction * minf(
-			horizontal_scale,
-			vertical_scale
-		)
+		var screen_direction: Vector2 = Vector2.ZERO
+		if not is_behind and screen_vec.length_squared() > 1.0:
+			screen_direction = screen_vec.normalized()
+		else:
+			var cam_offset: Vector3 = _race_target_position - active_camera.global_position
+			var camera_direction: Vector3 = active_camera.global_transform.basis.inverse() * cam_offset
+			screen_direction = Vector2(camera_direction.x, -camera_direction.y)
+			if screen_direction.length_squared() < 0.0001:
+				screen_direction = Vector2.DOWN
+			else:
+				screen_direction = screen_direction.normalized()
+		var arrow_r: float = maxf(32.0, outer_r - 18.0)
+		_waypoint_arrow.position = center + screen_direction * arrow_r
 		_waypoint_arrow.rotation = screen_direction.angle()
+		var dist_anchor: Vector2 = center + screen_direction * maxf(18.0, outer_r - 56.0)
+		_waypoint_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_waypoint_info_label.custom_minimum_size = Vector2(64.0, 20.0)
+		_waypoint_info_label.size = Vector2(64.0, 20.0)
+		_waypoint_info_label.position = dist_anchor - Vector2(32.0, 10.0)
+		_waypoint_info_label.text = "%0.0f m" % target_distance
 
 	if _waypoint_callout_remaining > 0.0:
 		_waypoint_callout_remaining = maxf(0.0, _waypoint_callout_remaining - delta)
